@@ -82,8 +82,11 @@ in between).
 * `pose`: the driver solves IK and executes a joint motion. Redundancy: the
   solution nearest the current configuration, or the given `elbow` (joint-3
   angle). The `accepted` result carries `q_goal`, so the client can show it.
-* `linear`: straight TCP line keeping the current elbow; IK-checked along the
-  line before execution.
+* `linear`: straight TCP line keeping the current elbow. The driver solves IK
+  every 1 cm / 2° along the line, checks every sample, and executes exactly that
+  joint path (the TCP stays within about 1 mm of the line). If the TCP strays
+  more than `max_path_deviation` (1 cm by default) the move stops with
+  `path_deviation`.
 
 ### Jog (deadman)
 
@@ -114,6 +117,7 @@ may only be jogged back into it.
 | `client_disconnected` | ended because the client connection was lost |
 | `not_allowed` | exceeds the session policy (e.g. gripper force) |
 | `recovery_failed` | `recover` did not clear the error |
+| `path_deviation` | a linear move left its line by more than the configured tolerance |
 
 Messages in `message` are written for people (students and teachers) and can be
 shown in the VR interface directly.

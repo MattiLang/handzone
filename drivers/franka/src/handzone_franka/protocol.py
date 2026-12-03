@@ -172,7 +172,7 @@ ResultStatus = Literal["accepted", "rejected", "succeeded", "aborted", "preempte
 ReasonCode = Literal[
     "invalid_request", "stale_epoch", "robot_error", "joint_limits", "start_outside_joint_limits",
     "workspace", "unreachable", "gripper_unavailable", "gripper_failed", "busy", "stopped",
-    "client_disconnected", "expired", "recovery_failed", "not_allowed",
+    "client_disconnected", "expired", "recovery_failed", "not_allowed", "path_deviation",
 ]
 
 

@@ -55,6 +55,16 @@ uv run pytest                 # unit + simulation integration tests
 uv run pytest -m "not sim"    # fast unit tests only
 ```
 
+To watch the driver at work, start it with `--render` and run the guided demo in
+a second terminal. It acts as a HANDZONe client: joint and straight-line moves
+with the poses recorded on the real FR3, a joint path, deadman jogging,
+rejected commands and a stop halfway through a motion. Add `--step` to pause
+before each part.
+
+```bash
+uv run python examples/demo.py
+```
+
 > **Workstations with ROS 1 sourced in `~/.bashrc`:** ROS sets
 > `LD_LIBRARY_PATH`/`PYTHONPATH`, which makes franky-sim's Pinocchio load
 > ROS's Boost and crash (`libboost_python38 … undefined symbol`). Run with

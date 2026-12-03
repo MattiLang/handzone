@@ -39,6 +39,8 @@ class PolicyConfig(_Section):
     max_jog_ttl_ms: int = Field(500, ge=50, le=2000)
     max_jog_linear_speed: float = Field(gt=0, description="[m/s]")
     max_jog_angular_speed: float = Field(gt=0, description="[rad/s]")
+    max_path_deviation: float = Field(
+        0.01, gt=0, le=0.05, description="[m] a linear move stops if the TCP strays further from its line.")
     max_gripper_force: float = Field(40.0, gt=0, le=70)
     recovery: Literal["explicit", "automatic"] = Field(
         description='"explicit": only a recover command clears errors. "automatic": simulation only.')
