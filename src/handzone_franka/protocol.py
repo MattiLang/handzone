@@ -45,7 +45,7 @@ class JointsTarget(_Message):
 
 
 class JointPathTarget(_Message):
-    """Joint-space waypoints, passed through without stopping (e.g. a Grasshopper program)."""
+    """Joint-space waypoints in one motion (e.g. a Grasshopper program); it slows down at each waypoint."""
 
     kind: Literal["joint_path"]
     waypoints: Annotated[list[Vec7], Field(min_length=1, max_length=500)]
