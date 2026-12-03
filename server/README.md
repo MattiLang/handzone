@@ -148,6 +148,48 @@ Port collision note (VNC)
 Alternative: run Node server on host
 - If you run `npm run dev` on your host instead of in Docker, change `robot-1.address` in `server/config.json` to `"localhost"` while keeping URSim running via Docker.
 
+## Franka Research 3 (optional)
+
+HANDZONe talks to a Franka Research 3 through its driver service in
+`drivers/franka` (see its README; it also contains a simulator, so no robot is
+needed to develop). The server connects to the driver over WebSocket, like a
+client, and reconnects when the driver restarts.
+
+1. Start the driver, for example with the simulator:
+   `cd drivers/franka && uv run handzone-franka --config config/simulation.toml --render`
+2. Add the robot to `server/config.json`. `address` is informational for FR3
+   entries; `driver` is the driver's WebSocket URL:
+
+   ```json
+   {
+     "name": "fr3",
+     "type": "franka",
+     "address": "localhost",
+     "driver": "ws://localhost:8765"
+   }
+   ```
+
+   The driver listens on `127.0.0.1` by default. If the server runs in
+   Docker, set the driver's `[server].host` so the container can reach it, and
+   use that host in `driver`.
+3. Apply the database migration that adds the `FRANKA_FR3` robot type
+   (`npx prisma migrate deploy`; the dev compose does this on start).
+
+The session then appears like a UR session. Clients command any robot with the
+`robot:*` events (`robot:move`, `robot:preview`, `robot:jog`, `robot:gripper`,
+`robot:stop`, `robot:recover`) and receive `robot:description`, `robot:state`
+and `robot:result`; see `schema/src/Socket/Robot.ts`. The URScript events
+(`motion:*`, `interfaces:*`, `internals:*`, `realtime:*`) exist only for UR
+robots. The same control rules apply to all of them: a teacher's pause blocks
+commands, the pendant owner has control, anyone may stop, and the robot stops
+when the participant controlling it disconnects. Clearing an error on a
+physical robot (`robot:recover`) is reserved for admins (teachers).
+
+Tests: `npm test` runs the unit tests. With a driver running,
+`FR3_DRIVER_URL=ws://127.0.0.1:8765 npm test` also runs an end-to-end session
+test (`src/server/socket/__tests__/fr3-session.test.ts`); it moves the robot,
+and refuses to run against a physical robot.
+
 ## Build for Production
 
 ### 1. Building the application

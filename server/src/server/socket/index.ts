@@ -80,8 +80,10 @@ export const init = () => {
 	robots.on('join', (robot) => {
 		// create the namespace if it doesn't exist
 		if (!namespaces.has(robot.info.name)) {
-			const nsp = initNamespace((server.of(`/${robot.info.name}`) as unknown) as Namespace<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, robot, logger.child({ entity: 'namespace', robot: robot.info, label: `SOCKET:NSP:${robot.info.name}` }))
-			namespaces.set(robot.info.name, { robot, nsp })
+			const { nsp, dispose } = initNamespace((server.of(`/${robot.info.name}`) as unknown) as Namespace<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, robot, logger.child({ entity: 'namespace', robot: robot.info, label: `SOCKET:NSP:${robot.info.name}` }), {
+				onVirtualSessionEmpty: () => docker.closeVirtualRobot(robot.info.name),
+			})
+			namespaces.set(robot.info.name, { robot, nsp, dispose })
 		}
 
 		// send the new robot list if the robot is virtual
@@ -107,6 +109,7 @@ export const init = () => {
 			logger.info('Removing namespace', { robot: robot.info })
 			namespace.nsp.disconnectSockets()
 			namespace.nsp.removeAllListeners()
+			namespace.dispose()
 			namespaces.delete(robot.info.name)
 			server._nsps.delete(`/${robot.info.name}`)
 		}

@@ -20,10 +20,10 @@
 // import dependencies
 import { EventEmitter } from 'events'
 import { Socket } from 'net'
-import { Sema } from 'async-sema'
 import { VNCProxy } from './vnc'
 import env from '../environment'
-import { RobotConnection } from './connection'
+import { DriverConnection, UrConnection } from './connection'
+import { ProtocolDriver } from './driver/protocol'
 import { robotLogger as logger } from '../logger'
 import { prisma } from '@/server/db'
 
@@ -31,14 +31,13 @@ import { prisma } from '@/server/db'
 import type { ManagerEmitter } from './emitter'
 import type { ContainerInspectInfo } from 'dockerode'
 import type { SessionType } from '@/types/Socket/Index'
-import type { RobotInfo } from './connection'
+import type { RobotConnection, RobotInfo } from './connection'
 
 /** The TCP Server for communicating with the robots */
 export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 	/** The TCP Sockets for sending messages through the TCP Server */
 	connections: Map<string, RobotConnection>
 	vnc: VNCProxy
-	_semaphore: Sema
 
 	constructor() {
 		// initialize the EventEmitter
@@ -47,13 +46,14 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 		// initialize the class variables
 		this.connections = new Map()
 		this.vnc = new VNCProxy(this)
-		this._semaphore = new Sema(1)
 
 		// sync the robots with the database
 		this._syncRobots().then(robots => {
 			robots.forEach(robot => {
 				// try to connect to the robots
-				robot && this._tryCreateRobotConnection(robot)
+				if (!robot) return
+				if (robot.type === 'franka') this._createDriverConnection(robot)
+				else this._tryCreateRobotConnection(robot)
 			})
 		})
 	}
@@ -110,6 +110,7 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 
 		const info: RobotInfo = {
 			name: container.Name.split('/')[1]!,
+			type: 'ur',
 			address,
 			port,
 			vnc,
@@ -180,7 +181,7 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 
 		// add clients when connected
 		socket.on('connect', () => {
-			const connection = new RobotConnection(socket, robot, virtual, robotLogger)
+			const connection = new UrConnection(socket, robot, virtual, robotLogger)
 			this.connections.set(robot.name, connection)
 			stable = setTimeout(() => {
 				this.emit('join', connection, this.connections)
@@ -207,6 +208,33 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 		})
 	}
 
+	/**
+	 * Connects to a robot's driver service. The driver reconnects by itself; the
+	 * robot joins when its driver has described itself and leaves when the
+	 * connection is lost.
+	 */
+	_createDriverConnection(robot: RobotInfo, virtual: SessionType | null = null) {
+		const robotLogger = logger.child({ entity: 'robot', robot, label: `ROBOT:${robot.name}` })
+		robotLogger.info(`Connecting to the robot driver at ${robot.driver}...`)
+		const driver = new ProtocolDriver(robot.driver!, robotLogger)
+		driver.on('connection', connected => {
+			if (connected) {
+				const connection = new DriverConnection(driver, robot, virtual, robotLogger)
+				this.connections.set(robot.name, connection)
+				robotLogger.info(`Connected: ${driver.description?.model} (${driver.description?.sessionKind})`)
+				this.emit('join', connection, this.connections)
+			} else {
+				const connection = this.connections.get(robot.name)
+				if (!connection) return
+				robotLogger.info('Disconnected from the robot driver, retrying...')
+				this.emit('leave', connection, this.connections)
+				connection.clear()
+				this.connections.delete(robot.name)
+			}
+		})
+		return driver
+	}
+
 	/** Syncs the robots with the database */
 	async _syncRobots() {
 		// disable all robots
@@ -226,7 +254,8 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 						name: robot.name
 					},
 					data: {
-						active: true
+						active: true,
+						type: robot.type === 'franka' ? 'FRANKA_FR3' : 'URSIM_CB3_3_15_8',
 					}
 				}).catch(error => {
 					// check if the robot was not found
@@ -242,7 +271,7 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 					await prisma.robot.create({
 						data: {
 							name: robot.name,
-							type: 'URSIM_CB3_3_15_8',
+							type: robot.type === 'franka' ? 'FRANKA_FR3' : 'URSIM_CB3_3_15_8',
 							active: true
 						}
 					})

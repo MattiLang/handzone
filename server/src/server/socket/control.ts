@@ -136,8 +136,11 @@ export const findInvalidArgument = (args: unknown[]): string | null => {
 export type GuardOptions = {
 	/** Allow the command without pendant ownership and while paused (stopping). */
 	anyParticipant?: boolean
-	/** The command carries a robot program by design: check authorization only, not the arguments. */
-	program?: boolean
+	/**
+	 * Check authorization only, not the arguments: for commands that carry a robot
+	 * program by design, or whose payload the handler validates itself.
+	 */
+	authorizationOnly?: boolean
 	onReject?: (reason: string) => void
 }
 
@@ -152,7 +155,7 @@ export const guard = <A extends unknown[]>(
 	handler: (...args: A) => void,
 	options: GuardOptions = {}
 ) => (...args: A): void => {
-	const reason = (options.anyParticipant ? null : control.authorize(socket)) ?? (options.program ? null : findInvalidArgument(args))
+	const reason = (options.anyParticipant ? null : control.authorize(socket)) ?? (options.authorizationOnly ? null : findInvalidArgument(args))
 	if (reason) {
 		const callback = args[args.length - 1]
 		if (typeof callback === 'function') callback(false, reason)
