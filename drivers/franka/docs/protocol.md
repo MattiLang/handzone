@@ -76,9 +76,10 @@ in between).
 {"type": "move", "id": "m4", "epoch": 3, "target": {"kind": "linear", "position": [...], "orientation": [...]}}
 ```
 
-* `joints` / `joint_path`: joint-space motion (time-optimal, jerk-limited);
-  a path passes through its waypoints without stopping. Use this for
-  Grasshopper programs.
+* `joints` / `joint_path`: joint-space motion (time-optimal, jerk-limited).
+  A path runs as one motion: every waypoint is a target with zero velocity, so
+  the arm slows down at each one (in simulation to about 20 % of its peak
+  speed) but does not stop and wait. Use this for Grasshopper programs.
 * `pose`: the driver solves IK and executes a joint motion. Redundancy: the
   solution nearest the current configuration, or the given `elbow` (joint-3
   angle). The `accepted` result carries `q_goal`, so the client can show it.
