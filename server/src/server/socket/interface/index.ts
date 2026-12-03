@@ -25,6 +25,7 @@ import type { UnityClientToServer, UnityServerToClient } from './unity'
 import type { InterfacesClientToServer } from './interfaces'
 import type { InternalsClientToServer } from './internals'
 import type { RealtimeServerToClient } from './realtime'
+import type { RobotClientToServer, RobotServerToClient } from './robot'
 import type { RobotConnection, RobotInfo } from '@/server/robot/connection'
 import type { SessionsOut, JoinSessionOut, SessionType } from '@/types/Socket/Index'
 import type { User } from '@prisma/client'
@@ -63,12 +64,12 @@ export interface SocketData {
 	namespace?: RobotInfo
 }
 
-export interface NamespaceServerToClientEvents extends GrasshopperServerToClient, UnityServerToClient, RealtimeServerToClient {
+export interface NamespaceServerToClientEvents extends GrasshopperServerToClient, UnityServerToClient, RealtimeServerToClient, RobotServerToClient {
 	message: (message: string) => void
 	video: (camera: string, frame: string) => void
 }
 
-export interface NamespaceClientToServerEvents extends MotionClientToServer, GrasshopperClientToServer, UnityClientToServer, InterfacesClientToServer, InternalsClientToServer {
+export interface NamespaceClientToServerEvents extends MotionClientToServer, GrasshopperClientToServer, UnityClientToServer, InterfacesClientToServer, InternalsClientToServer, RobotClientToServer {
 	message: (message: string) => void
 	token: (callback: CallbackFn<string>) => void
 }
@@ -92,5 +93,7 @@ export type Server = BareServer<NamespaceClientToServerEvents, NamespaceServerTo
 // export namespace type
 export type RobotNamespace = {
 	robot: RobotConnection
+	/** Releases the namespace's timers and listeners */
+	dispose: () => void
 	nsp: Namespace<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>
 }

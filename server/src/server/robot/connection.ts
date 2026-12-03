@@ -23,11 +23,13 @@ import { createServer } from 'net'
 import { Buffer } from 'buffer'
 import { parseRealtimeData } from '@/server/socket/realtime'
 import { VideoConnection } from './video'
-import { robots } from '.'
+import { Sema } from 'async-sema'
 import { RobotControl } from '@/server/socket/control'
+import { UrDriver } from './driver/ur'
 
 // import types
 import type { RobotEmitter } from './emitter'
+import type { RobotDriver } from './driver/types'
 import type { SessionType } from '@/types/Socket/Index'
 import type { VNCProxy } from './vnc'
 import type { Socket } from 'net'
@@ -36,17 +38,12 @@ import type env from '../environment'
 
 export type RobotInfo = typeof env['ROBOTS'][number]
 
-/** Joint deceleration [rad/s^2] used to stop the robot */
-const STOP_DECELERATION = 2.0
+/** Callback instructions share the TCP server on port 4000: one at a time across all robots */
+const callbackSemaphore = new Sema(1)
 
-/** Listens for data from a robot over a TCP socket */
-export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
-	/** The TCP socket for reading data */
+/** A robot of a session: commanded through its RobotDriver, plus cameras, pause and control rules */
+export abstract class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 	virtual: SessionType | null
-	socket: Socket
-	vnc?: VNCProxy
-	interval?: NodeJS.Timeout
-	realtimeBuffer?: Buffer
 	video?: Set<VideoConnection>
 	info: RobotInfo
 	logger: Logger
@@ -54,14 +51,15 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 	paused: boolean = false
 	/** Who may command this robot; see RobotControl */
 	control: RobotControl
+	/** Robot-agnostic commands and state */
+	abstract readonly driver: RobotDriver
 
-	constructor(robot: Socket, info: RobotInfo, virtual: SessionType | null, logger: Logger) {
+	constructor(info: RobotInfo, virtual: SessionType | null, logger: Logger) {
 		// initialize the EventEmitter
 		super()
 
 		// initialize the class variables
 		this.virtual = virtual
-		this.socket = robot
 		this.video = new Set()
 		this.info = info
 		this.logger = logger
@@ -71,6 +69,30 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 		info.camera.forEach(camera => {
 			this.video?.add(new VideoConnection(camera, logger))
 		})
+	}
+
+	/** Brings the robot to a controlled stop. A controlled stop, not an emergency stop. */
+	async stop() {
+		await this.driver.stop()
+	}
+
+	/** Releases resources when the robot leaves */
+	clear() { }
+}
+
+/** A Universal Robots controller, commanded with URScript over a TCP socket */
+export class UrConnection extends RobotConnection {
+	/** The TCP socket for reading data */
+	socket: Socket
+	vnc?: VNCProxy
+	interval?: NodeJS.Timeout
+	realtimeBuffer?: Buffer
+	readonly driver: UrDriver
+
+	constructor(robot: Socket, info: RobotInfo, virtual: SessionType | null, logger: Logger) {
+		super(info, virtual, logger)
+		this.socket = robot
+		this.driver = new UrDriver(this)
 
 		// start the interval at 25hz which should be enough for most applications
 		this.interval = setInterval(() => this.handleRealtimeData(), 40)
@@ -93,6 +115,7 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 
 	clear() {
 		clearTimeout(this.interval)
+		this.driver.close()
 	}
 
 	async handleRealtimeData() {
@@ -113,14 +136,6 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 		return data.length % 1220 === 0
 	}
 
-	/**
-	 * Decelerates the robot to rest and ends the program sent over this
-	 * connection. A controlled stop, not an emergency stop.
-	 */
-	async stop() {
-		await this.send(`stopj(${STOP_DECELERATION})\n`)
-	}
-
 	/** Sends an instruction to the robot */
 	async send(instruction: string) {
 		this.logger.http(`Sending instruction: ${instruction}`, { instruction })
@@ -135,13 +150,13 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 		this.logger.http(`Sending instruction with callback: ${instruction}`, { instruction })
 
 		// acquire a semaphore
-		await robots._semaphore.acquire()
+		await callbackSemaphore.acquire()
 
 		const promise = new Promise<Buffer>((resolve, reject) => {
 			// set timeout to 5 seconds
 			let timeout = setTimeout(() => {
 				server.close()
-				server.on('close', () => { robots._semaphore.release() })
+				server.on('close', () => { callbackSemaphore.release() })
 
 				reject(new Error('Timeout'))
 			}, 5000)
@@ -153,7 +168,7 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 				clearTimeout(timeout)
 				timeout = setTimeout(() => {
 					server.close()
-					server.on('close', () => { robots._semaphore.release() })
+					server.on('close', () => { callbackSemaphore.release() })
 
 					reject(new Error('Timeout'))
 				}, 50)
@@ -161,7 +176,7 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 				socket.once('data', data => {
 					clearTimeout(timeout)
 					server.close()
-					server.on('close', () => { robots._semaphore.release() })
+					server.on('close', () => { callbackSemaphore.release() })
 
 					this.logger.http(`Received callback for instruction: ${instruction}`, { instruction, data })
 					resolve(data)
@@ -179,5 +194,11 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 		this.socket.write(Buffer.from(instruction, 'utf-8'))
 
 		return promise
+	}
+}
+/** A robot behind a driver service (drivers/franka), commanded through the HANDZONe driver protocol */
+export class DriverConnection extends RobotConnection {
+	constructor(readonly driver: RobotDriver, info: RobotInfo, virtual: SessionType | null, logger: Logger) {
+		super(info, virtual, logger)
 	}
 }

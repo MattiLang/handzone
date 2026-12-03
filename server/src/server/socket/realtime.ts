@@ -20,17 +20,18 @@
 // import types
 import type { Socket } from 'socket.io'
 import type { NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData } from './interface'
+import type { UrConnection } from '@/server/robot/connection'
 import type { RealtimeDataOut } from '@/types/Socket/Realtime'
 
-export const handleRealtimeEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>) => {
+export const handleRealtimeEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, robot: UrConnection) => {
 
 	// forward the raw realtime data
-	socket.data.robot.on('realtime:raw', (data) => {
+	robot.on('realtime:raw', (data) => {
 		socket.emit('realtime:raw', { raw: data.toString('base64') })
 	})
 
 	// forward the parsed realtime data
-	socket.data.robot.on('realtime:parsed', (data) => {
+	robot.on('realtime:parsed', (data) => {
 		socket.emit('realtime:data', data)
 	})
 

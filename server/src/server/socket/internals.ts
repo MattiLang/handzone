@@ -23,17 +23,18 @@ import { env } from '@/server/environment'
 // import types
 import type { Socket } from 'socket.io'
 import type { NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData } from './interface'
+import type { UrConnection } from '@/server/robot/connection'
 import type { Logger } from 'winston'
 import { guard, type RobotControl } from './control'
 
-export const handleInternalsEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, control: RobotControl, logger: Logger) => {
+export const handleInternalsEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, robot: UrConnection, control: RobotControl, logger: Logger) => {
 
 	// computing IK runs a program on the controller, which interrupts the running one
 	const onReject = (reason: string) => logger.warn(`Rejected robot command: ${reason}`, { user: socket.data.user.id })
 	socket.on('internals:get_inverse_kin', guard(socket, control, async ({ x, qnear, maxPositionError, tcp_offset }, callback) => {
 		const instruction = `def get_value():\nsocket_open("${env.HOSTNAME}", ${env.TCP_PORT}, "socket_value")\nvalue=get_inverse_kin(p[${x}]${qnear ? `, qnear=${qnear}` : ''}${maxPositionError ? `, maxPositionError=${maxPositionError}` : ''}${tcp_offset ? `, tcp=${tcp_offset}` : ''})\nsocket_send_string(to_str(value), "socket_value")\nend\n`
 		try {
-			const res = await socket.data.robot.sendCallback(instruction)
+			const res = await robot.sendCallback(instruction)
 			const ik = JSON.parse(res.toString('utf8'))
 			callback(true, { ik })
 		} catch (e) {

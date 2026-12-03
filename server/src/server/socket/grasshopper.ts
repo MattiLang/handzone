@@ -23,9 +23,10 @@ import type { Logger } from 'winston'
 import { gunzipSync } from 'zlib'
 import type { GrasshopperProgramIn, GrasshopperRunIn, GrasshopperMeshesIn } from '@/types/Socket/Grasshopper'
 import type { NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData } from './interface'
+import type { UrConnection } from '@/server/robot/connection'
 import { guard, type RobotControl } from './control'
 
-export const handleGrasshopperEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, control: RobotControl, logger: Logger) => {
+export const handleGrasshopperEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, robot: UrConnection | null, control: RobotControl, logger: Logger) => {
 
 	const onReject = (reason: string) => logger.warn(`Rejected robot command: ${reason}`, { user: socket.data.user.id })
 	// handle the grasshopper:program event
@@ -58,15 +59,17 @@ export const handleGrasshopperEvents = (socket: Socket<NamespaceClientToServerEv
 			})
 
 			// Also send to robot if it's a direct command (for backward compatibility)
-			socket.data.robot.send(program + '\n')
+			// only UR robots run URScript programs; other robots take joint paths through robot:move
+			if (robot) robot.send(program + '\n')
+			else logger.info('Not sending a URScript program to a robot that does not run URScript')
 		} catch (err) {
 			logger.error('Failed to process grasshopper:program', { error: (err as Error)?.message })
 		}
-	}, { program: true, onReject }))
+	}, { authorizationOnly: true, onReject }))
 
 	// handle the grasshopper:simulate event
 	socket.on('grasshopper:run', guard(socket, control, (data: GrasshopperRunIn) => {
-		data.run ? socket.data.robot.send('resume program\n') : socket.data.robot.send('pause program\n')
+		robot?.send(data.run ? 'resume program\n' : 'pause program\n')
 		// Broadcast run state to all Unity clients so they can start/stop local playback
 		socket.nsp.emit('grasshopper:run', data)
 	}, { onReject }))

@@ -22,9 +22,10 @@ import type { Socket } from 'socket.io'
 import type { NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData } from './interface'
 import type { PlayerData } from '@/types/Socket/Unity'
 import type { Logger } from 'winston'
+import type { UrConnection } from '@/server/robot/connection'
 import { guard, type RobotControl } from './control'
 
-export const handleUnityEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, control: RobotControl, players: Map<string, PlayerData>, logger: Logger) => {
+export const handleUnityEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, ur: UrConnection | null, control: RobotControl, players: Map<string, PlayerData>, logger: Logger) => {
 
 	const onReject = (reason: string) => logger.warn(`Rejected robot command: ${reason}`, { user: socket.data.user.id })
 
@@ -56,6 +57,7 @@ export const handleUnityEvents = (socket: Socket<NamespaceClientToServerEvents, 
 
 	// handle the unity:run event
 	socket.on('unity:run', guard(socket, control, ({ run }) => {
-		socket.data.robot.send(run ? 'resume program\n' : 'pause program\n')
+		// play/pause applies to the program running on a UR controller
+		ur?.send(run ? 'resume program\n' : 'pause program\n')
 	}, { onReject }))
 }

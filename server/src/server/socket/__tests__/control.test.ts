@@ -112,7 +112,7 @@ describe('guard', () => {
 		const rejections: string[] = []
 		let forwarded = false
 		let ack: unknown[] = []
-		const handler = guard(bob, control, () => { forwarded = true }, { onReject: r => rejections.push(r) })
+		const handler = guard(bob, control, (..._args: unknown[]) => { forwarded = true }, { onReject: r => rejections.push(r) })
 		handler({ a: 1 }, (...args: unknown[]) => { ack = args })
 		assert.equal(forwarded, false)
 		assert.deepEqual(ack, [false, 'Another participant has control of the robot'])
@@ -131,10 +131,10 @@ describe('guard', () => {
 
 		robot.paused = false
 		let program = ''
-		guard(alice, control, (p: string) => { program = p }, { program: true })('movej([0,0,0,0,0,0])')
+		guard(alice, control, (p: string) => { program = p }, { authorizationOnly: true })('movej([0,0,0,0,0,0])')
 		assert.equal(program, 'movej([0,0,0,0,0,0])')
 		let rejected = false
-		guard(alice, control, () => {}, { onReject: () => { rejected = true } })('movej([0,0,0,0,0,0])')
+		guard(alice, control, (_program: string) => {}, { onReject: () => { rejected = true } })('movej([0,0,0,0,0,0])')
 		assert.ok(rejected)
 	})
 })

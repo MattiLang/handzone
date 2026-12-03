@@ -296,15 +296,15 @@ namespace Schema.Socket.Motion
         public double Mode { get; set; }
 
         /// <summary>
-        /// Target pose (note: only position is used in Fixed orientation mode). Given as a TCP
-        /// pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector).
+        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector) (note:
+        /// only position is used in Fixed orientation mode).
         /// </summary>
         [JsonProperty("pose_to")]
         public List<double> PoseTo { get; set; }
 
         /// <summary>
-        /// Path point (note: only position is used).
-        /// Given as a TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector).
+        /// Path point: TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector)
+        /// (note: only position is used).
         /// </summary>
         [JsonProperty("pose_via")]
         public List<double> PoseVia { get; set; }
@@ -378,8 +378,7 @@ namespace Schema.Socket.Motion
         public double A { get; set; }
 
         /// <summary>
-        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation
-        /// vector).
+        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector).
         /// </summary>
         [JsonProperty("pose")]
         public List<double> Pose { get; set; }
@@ -416,8 +415,7 @@ namespace Schema.Socket.Motion
         public double A { get; set; }
 
         /// <summary>
-        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation
-        /// vector).
+        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector).
         /// </summary>
         [JsonProperty("pose")]
         public List<double> Pose { get; set; }

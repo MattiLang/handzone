@@ -53,14 +53,19 @@ const configSchema = z.object({
 	/** Array of robot target objects */
 	ROBOTS: z.array(z.object({
 		name: z.string().regex(/^[a-z0-9_-]*$/),
+		/** ur: Universal Robots over URScript (address, port). franka: Franka Research 3 through its driver service (driver) */
+		type: z.enum(['ur', 'franka']).default('ur'),
 		port: port().default(30003),
 		vnc: port().optional(),
+		/** Hostname of a UR controller; for franka the host of the driver service */
 		address: z.string(),
+		/** WebSocket URL of the robot's driver service (drivers/franka), e.g. ws://fr3-driver:8765 */
+		driver: z.string().regex(/^wss?:\/\//, 'driver must be a ws:// or wss:// URL').optional(),
 		camera: z.array(z.object({
 			name: z.string(),
 			address: z.string(),
 		})).default([]),
-	})).default([]),
+	}).refine(robot => robot.type !== 'franka' || robot.driver, { message: 'A franka robot needs a driver URL' })).default([]),
 
 	/** Virtual polyscope options */
 	DOCKER: z.object({
