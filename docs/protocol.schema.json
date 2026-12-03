@@ -1,0 +1,900 @@
+{
+  "request": {
+    "$defs": {
+      "Gripper": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "gripper",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "action": {
+            "enum": [
+              "move",
+              "grasp",
+              "open",
+              "home"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "[m] for move and grasp",
+            "title": "Width"
+          },
+          "force": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "[N] for grasp",
+            "title": "Force"
+          },
+          "speed": {
+            "default": 0.05,
+            "description": "[m/s]",
+            "exclusiveMinimum": 0,
+            "maximum": 0.1,
+            "title": "Speed",
+            "type": "number"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "epoch",
+          "action"
+        ],
+        "title": "Gripper",
+        "type": "object"
+      },
+      "Jog": {
+        "additionalProperties": false,
+        "description": "Velocity command that expires after ttl_ms unless refreshed with the same id (deadman).",
+        "properties": {
+          "type": {
+            "const": "jog",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "joint",
+              "cartesian"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "velocity": {
+            "description": "joint: 7 rad/s; cartesian: vx vy vz wx wy wz",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 6,
+            "title": "Velocity",
+            "type": "array"
+          },
+          "ttl_ms": {
+            "default": 200,
+            "minimum": 20,
+            "title": "Ttl Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "epoch",
+          "mode",
+          "velocity"
+        ],
+        "title": "Jog",
+        "type": "object"
+      },
+      "JointPathTarget": {
+        "additionalProperties": false,
+        "description": "Joint-space waypoints, passed through without stopping (e.g. a Grasshopper program).",
+        "properties": {
+          "kind": {
+            "const": "joint_path",
+            "title": "Kind",
+            "type": "string"
+          },
+          "waypoints": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 7,
+              "minItems": 7,
+              "type": "array"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Waypoints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "waypoints"
+        ],
+        "title": "JointPathTarget",
+        "type": "object"
+      },
+      "JointsTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "joints",
+            "title": "Kind",
+            "type": "string"
+          },
+          "q": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Q",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "q"
+        ],
+        "title": "JointsTarget",
+        "type": "object"
+      },
+      "LinearTarget": {
+        "additionalProperties": false,
+        "description": "TCP pose reached along a straight Cartesian line, keeping the current elbow.",
+        "properties": {
+          "kind": {
+            "const": "linear",
+            "title": "Kind",
+            "type": "string"
+          },
+          "position": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Position",
+            "type": "array"
+          },
+          "orientation": {
+            "description": "x, y, z, w",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Orientation",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "position",
+          "orientation"
+        ],
+        "title": "LinearTarget",
+        "type": "object"
+      },
+      "Move": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "move",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "joint_path": "#/$defs/JointPathTarget",
+                "joints": "#/$defs/JointsTarget",
+                "linear": "#/$defs/LinearTarget",
+                "pose": "#/$defs/PoseTarget"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/JointsTarget"
+              },
+              {
+                "$ref": "#/$defs/JointPathTarget"
+              },
+              {
+                "$ref": "#/$defs/PoseTarget"
+              },
+              {
+                "$ref": "#/$defs/LinearTarget"
+              }
+            ],
+            "title": "Target"
+          },
+          "speed": {
+            "default": 0.5,
+            "description": "Fraction of the session's maximum dynamics.",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Speed",
+            "type": "number"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "epoch",
+          "target"
+        ],
+        "title": "Move",
+        "type": "object"
+      },
+      "PoseTarget": {
+        "additionalProperties": false,
+        "description": "TCP pose reached by a joint-space motion; IK chooses the joint configuration.",
+        "properties": {
+          "kind": {
+            "const": "pose",
+            "title": "Kind",
+            "type": "string"
+          },
+          "position": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Position",
+            "type": "array"
+          },
+          "orientation": {
+            "description": "x, y, z, w",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Orientation",
+            "type": "array"
+          },
+          "elbow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Joint 3 position [rad]; omitted = nearest to current.",
+            "title": "Elbow"
+          }
+        },
+        "required": [
+          "kind",
+          "position",
+          "orientation"
+        ],
+        "title": "PoseTarget",
+        "type": "object"
+      },
+      "Preview": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "preview",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "joint_path": "#/$defs/JointPathTarget",
+                "joints": "#/$defs/JointsTarget",
+                "linear": "#/$defs/LinearTarget",
+                "pose": "#/$defs/PoseTarget"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/JointsTarget"
+              },
+              {
+                "$ref": "#/$defs/JointPathTarget"
+              },
+              {
+                "$ref": "#/$defs/PoseTarget"
+              },
+              {
+                "$ref": "#/$defs/LinearTarget"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "target"
+        ],
+        "title": "Preview",
+        "type": "object"
+      },
+      "Recover": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "recover",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "epoch"
+        ],
+        "title": "Recover",
+        "type": "object"
+      },
+      "Stop": {
+        "additionalProperties": false,
+        "description": "Always accepted. Stops arm and gripper motion and increments the epoch.",
+        "properties": {
+          "type": {
+            "const": "stop",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Stop",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "gripper": "#/$defs/Gripper",
+        "jog": "#/$defs/Jog",
+        "move": "#/$defs/Move",
+        "preview": "#/$defs/Preview",
+        "recover": "#/$defs/Recover",
+        "stop": "#/$defs/Stop"
+      },
+      "propertyName": "type"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Move"
+      },
+      {
+        "$ref": "#/$defs/Preview"
+      },
+      {
+        "$ref": "#/$defs/Jog"
+      },
+      {
+        "$ref": "#/$defs/Gripper"
+      },
+      {
+        "$ref": "#/$defs/Stop"
+      },
+      {
+        "$ref": "#/$defs/Recover"
+      }
+    ]
+  },
+  "event": {
+    "$defs": {
+      "Description": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "description",
+            "default": "description",
+            "title": "Type",
+            "type": "string"
+          },
+          "protocol_version": {
+            "default": "0.1",
+            "title": "Protocol Version",
+            "type": "string"
+          },
+          "model": {
+            "const": "franka_research_3",
+            "default": "franka_research_3",
+            "title": "Model",
+            "type": "string"
+          },
+          "session_kind": {
+            "enum": [
+              "simulated",
+              "physical"
+            ],
+            "title": "Session Kind",
+            "type": "string"
+          },
+          "dof": {
+            "default": 7,
+            "title": "Dof",
+            "type": "integer"
+          },
+          "joint_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Joint Names",
+            "type": "array"
+          },
+          "base_frame": {
+            "default": "fr3_link0",
+            "title": "Base Frame",
+            "type": "string"
+          },
+          "tcp_frame": {
+            "default": "fr3_hand_tcp",
+            "title": "Tcp Frame",
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/$defs/JointLimits"
+          },
+          "max_dynamics_factor": {
+            "title": "Max Dynamics Factor",
+            "type": "number"
+          },
+          "gripper_max_width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gripper Max Width"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_kind",
+          "joint_names",
+          "limits",
+          "max_dynamics_factor",
+          "gripper_max_width",
+          "capabilities",
+          "epoch"
+        ],
+        "title": "Description",
+        "type": "object"
+      },
+      "JointLimits": {
+        "additionalProperties": false,
+        "properties": {
+          "q_min": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Q Min",
+            "type": "array"
+          },
+          "q_max": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Q Max",
+            "type": "array"
+          },
+          "dq_max": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Dq Max",
+            "type": "array"
+          }
+        },
+        "required": [
+          "q_min",
+          "q_max",
+          "dq_max"
+        ],
+        "title": "JointLimits",
+        "type": "object"
+      },
+      "Result": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "result",
+            "default": "result",
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "rejected",
+              "succeeded",
+              "aborted",
+              "preempted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "invalid_request",
+                  "stale_epoch",
+                  "robot_error",
+                  "joint_limits",
+                  "start_outside_joint_limits",
+                  "workspace",
+                  "unreachable",
+                  "gripper_unavailable",
+                  "gripper_failed",
+                  "busy",
+                  "stopped",
+                  "client_disconnected",
+                  "expired",
+                  "recovery_failed",
+                  "not_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "q_goal": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 7,
+                "minItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Final joint configuration (move/preview).",
+            "title": "Q Goal"
+          },
+          "waypoints": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 7,
+                  "minItems": 7,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Joint waypoints for preview display.",
+            "title": "Waypoints"
+          },
+          "final_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Max joint error at completion [rad].",
+            "title": "Final Error"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "Result",
+        "type": "object"
+      },
+      "State": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "state",
+            "default": "state",
+            "title": "Type",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "time": {
+            "title": "Time",
+            "type": "number"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "idle",
+              "moving",
+              "jogging",
+              "error",
+              "guiding",
+              "user_stopped",
+              "disconnected"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "q": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Q",
+            "type": "array"
+          },
+          "dq": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Dq",
+            "type": "array"
+          },
+          "tcp_position": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Tcp Position",
+            "type": "array"
+          },
+          "tcp_orientation": {
+            "description": "x, y, z, w",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Tcp Orientation",
+            "type": "array"
+          },
+          "elbow": {
+            "title": "Elbow",
+            "type": "number"
+          },
+          "gripper_width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gripper Width"
+          },
+          "gripper_grasped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gripper Grasped"
+          },
+          "active_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Command"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "seq",
+          "time",
+          "epoch",
+          "mode",
+          "q",
+          "dq",
+          "tcp_position",
+          "tcp_orientation",
+          "elbow",
+          "gripper_width",
+          "gripper_grasped",
+          "active_command",
+          "error"
+        ],
+        "title": "State",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "description": "#/$defs/Description",
+        "result": "#/$defs/Result",
+        "state": "#/$defs/State"
+      },
+      "propertyName": "type"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Description"
+      },
+      {
+        "$ref": "#/$defs/State"
+      },
+      {
+        "$ref": "#/$defs/Result"
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+[project]
+name = "handzone-franka"
+version = "0.1.0"
+description = "Franka Research 3 driver for the HANDZONe VR robotics laboratory"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    # Wheels bundle libfranka; the index below selects those for robot server protocol 10.
+    "franky-control==2.1.0",
+    "numpy>=1.26",
+    "pydantic>=2.7,<3",
+    "websockets>=14,<16",
+]
+
+[project.optional-dependencies]
+sim = ["franky-sim==1.0.4"]
+
+[project.scripts]
+handzone-franka = "handzone_franka.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.uv.sources]
+franky-control = { index = "franky-robot-server-10" }
+
+[[tool.uv.index]]
+# FR3 system software >= 5.9 uses robot server protocol version 10.
+name = "franky-robot-server-10"
+url = "https://timschneider42.github.io/franky/whl/by-robot-server-version/10/"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["sim: integration tests against an embedded franky-sim (slower)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
