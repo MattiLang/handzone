@@ -1,0 +1,217 @@
+"""Command validation and runtime monitoring.
+
+This is the only place where joint and workspace limits are enforced in
+software (franky-sim enforces none; the real robot only reacts with reflexes).
+It is a plausibility layer, NOT a safety function: Franka's safety functions,
+the enabling device and the emergency stop remain the protective measures.
+
+Every constraint is a signed margin (>= 0 means satisfied). A configuration
+"violates" a constraint when its margin is negative AND worse than where the
+motion started, so a robot that starts outside the envelope (e.g. after
+hand-guiding) can always be moved back in, but never further out.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import fr3
+from .config import Config
+
+_EPS = 1e-6
+
+
+class Rejected(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+@dataclass(frozen=True)
+class Plan:
+    """A validated arm motion."""
+
+    kind: str  # "joints" | "joint_path" | "linear"
+    waypoints: list[np.ndarray]  # joint goals; for "linear" the IK-sampled path
+    pose: np.ndarray | None = None  # TCP target for "linear"
+    elbow: float | None = None
+
+    @property
+    def q_goal(self) -> np.ndarray:
+        return self.waypoints[-1]
+
+
+class Validator:
+    def __init__(self, config: Config):
+        self.cfg = config
+        self.q_min = config.q_min
+        self.q_max = config.q_max
+        self.tcp = config.end_effector.matrix()
+        ws = config.workspace
+        self._box_min = np.array(ws.box_min)
+        self._box_max = np.array(ws.box_max)
+        self._z_floor = ws.table_height + np.array(
+            [ws.link_clearance] * 5 + [ws.flange_clearance, ws.tcp_clearance])
+        self.factor = config.policy.max_dynamics_factor
+
+    # --- margins ------------------------------------------------------------
+
+    def joint_margins(self, q: np.ndarray) -> np.ndarray:
+        return np.concatenate([q - self.q_min, self.q_max - q])
+
+    def workspace_margins(self, q: np.ndarray) -> np.ndarray:
+        frames = fr3.forward_frames(q, self.tcp)
+        # Frames 3..7, flange, TCP must stay above the table.
+        z = frames[2:, 2, 3]
+        tcp = frames[-1][:3, 3]
+        return np.concatenate([z - self._z_floor, tcp - self._box_min, self._box_max - tcp])
+
+    def _workspace_violation(self, q: np.ndarray, reference: np.ndarray) -> str | None:
+        m, m_ref = self.workspace_margins(q), self.workspace_margins(reference)
+        bad = (m < 0) & (m < m_ref - _EPS)
+        if not bad.any():
+            return None
+        i = int(np.argmax(bad))
+        names = [f"frame {k} above table" for k in range(3, 8)] + ["flange above table", "TCP above table"] \
+            + [f"TCP {a} >= box min" for a in "xyz"] + [f"TCP {a} <= box max" for a in "xyz"]
+        return f"{names[i]} violated by {-m[i] * 1000:.0f} mm"
+
+    def _joint_violation_text(self, q: np.ndarray) -> str | None:
+        parts = []
+        for i in range(fr3.DOF):
+            if q[i] < self.q_min[i]:
+                parts.append(f"joint {i + 1} below range by {np.degrees(self.q_min[i] - q[i]):.1f} deg")
+            elif q[i] > self.q_max[i]:
+                parts.append(f"joint {i + 1} above range by {np.degrees(q[i] - self.q_max[i]):.1f} deg")
+        return "; ".join(parts) or None
+
+    # --- planned motions ----------------------------------------------------
+
+    def check_start(self, q: np.ndarray) -> None:
+        text = self._joint_violation_text(q)
+        if text:
+            raise Rejected("start_outside_joint_limits",
+                           f"Robot is outside its operating range ({text}). "
+                           "Jog it back or reposition it in guiding mode.")
+
+    def check_joint_goal(self, q: np.ndarray) -> None:
+        text = self._joint_violation_text(q)
+        if text:
+            raise Rejected("joint_limits", f"Target outside the operating range: {text}.")
+
+    def check_segment(self, q_from: np.ndarray, q_to: np.ndarray, start: np.ndarray) -> None:
+        """Workspace check along the straight joint-space segment (sampled every 0.05 rad).
+
+        Ruckig's time-synchronised joint motion is close to, but not exactly, this
+        line; the runtime monitor covers the remainder.
+        """
+        steps = max(2, int(np.ceil(np.max(np.abs(q_to - q_from)) / 0.05)) + 1)
+        for s in np.linspace(0.0, 1.0, steps):
+            violation = self._workspace_violation(q_from + s * (q_to - q_from), start)
+            if violation:
+                raise Rejected("workspace", f"Motion leaves the allowed workspace: {violation}.")
+
+    def plan_joints(self, start: np.ndarray, goals: list[np.ndarray], kind: str) -> Plan:
+        self.check_start(start)
+        previous = start
+        for goal in goals:
+            self.check_joint_goal(goal)
+            self.check_segment(previous, goal, start)
+            previous = goal
+        return Plan(kind, [np.asarray(g, float) for g in goals])
+
+    def solve_pose(self, pose: np.ndarray, seed: np.ndarray, elbow: float | None) -> np.ndarray:
+        result = fr3.inverse(pose, seed, self.q_min, self.q_max, elbow=elbow, tcp=self.tcp)
+        if result.q is None:
+            raise Rejected("unreachable",
+                           f"No joint configuration reaches this pose within the operating range "
+                           f"(closest: {result.position_error * 1000:.1f} mm).")
+        return result.q
+
+    def plan_linear(self, start: np.ndarray, pose: np.ndarray) -> Plan:
+        """Straight TCP line at constant elbow, IK-sampled every 1 cm / 2 deg."""
+        self.check_start(start)
+        frames = fr3.forward_frames(start, self.tcp)
+        p0, r0 = frames[-1][:3, 3], frames[-1][:3, :3]
+        rot = fr3.rotation_error(pose[:3, :3], r0)
+        steps = max(2, int(np.ceil(max(np.linalg.norm(pose[:3, 3] - p0) / 0.01,
+                                       np.linalg.norm(rot) / np.radians(2)))) + 1)
+        elbow = float(start[2])
+        path, q = [], start
+        for s in np.linspace(0.0, 1.0, steps)[1:]:
+            target = np.eye(4)
+            target[:3, :3] = _axis_angle(rot * s) @ r0
+            target[:3, 3] = p0 + s * (pose[:3, 3] - p0)
+            q = self.solve_pose(target, q, elbow)
+            violation = self._workspace_violation(q, start)
+            if violation:
+                raise Rejected("workspace", f"Line leaves the allowed workspace: {violation}.")
+            path.append(q)
+        return Plan("linear", path, pose=pose, elbow=elbow)
+
+    # --- jogging --------------------------------------------------------------
+
+    def limit_joint_jog(self, q: np.ndarray, dq: np.ndarray, horizon: float) -> np.ndarray:
+        """Clamp a joint velocity command and zero joints that would leave the range.
+
+        A joint is allowed to move if, after the command horizon plus braking
+        distance, it is inside the range, or if it is moving back towards it.
+        """
+        dq = np.clip(dq, -fr3.DQ_MAX * self.factor, fr3.DQ_MAX * self.factor)
+        q_pred = q + dq * horizon + np.sign(dq) * self._braking_distance(dq)
+        outward = ((q_pred < self.q_min) & (dq < 0)) | ((q_pred > self.q_max) & (dq > 0))
+        inward_from_outside = ((q < self.q_min) & (dq > 0)) | ((q > self.q_max) & (dq < 0))
+        dq = np.where(outward & ~inward_from_outside, 0.0, dq)
+        if self._workspace_violation(q + dq * horizon + np.sign(dq) * self._braking_distance(dq), q):
+            raise Rejected("workspace", "Jog would leave the allowed workspace.")
+        return dq
+
+    def joint_velocity_for_twist(self, q: np.ndarray, twist: np.ndarray) -> np.ndarray:
+        jac = fr3.jacobian(fr3.forward_frames(q, self.tcp))
+        return np.linalg.pinv(jac, rcond=1e-3) @ twist
+
+    def limit_cartesian_jog(self, q: np.ndarray, twist: np.ndarray, horizon: float) -> np.ndarray:
+        policy = self.cfg.policy
+        twist = twist.copy()
+        lin, ang = np.linalg.norm(twist[:3]), np.linalg.norm(twist[3:])
+        if lin > policy.max_jog_linear_speed:
+            twist[:3] *= policy.max_jog_linear_speed / lin
+        if ang > policy.max_jog_angular_speed:
+            twist[3:] *= policy.max_jog_angular_speed / ang
+        dq = self.joint_velocity_for_twist(q, twist)
+        # Scale the whole twist (keeping its direction) if a joint would exceed its velocity cap.
+        caps = fr3.DQ_MAX * self.factor
+        scale = min(1.0, float(np.min(caps / np.maximum(np.abs(dq), 1e-12))))
+        twist, dq = twist * scale, dq * scale
+        limited = self.limit_joint_jog(q, dq, horizon)
+        if not np.allclose(limited, dq, atol=1e-9):
+            raise Rejected("joint_limits", "Jog would move a joint out of its operating range.")
+        return twist
+
+    def _braking_distance(self, dq: np.ndarray) -> np.ndarray:
+        # v^2 / 2a with a 50 % allowance for jerk-limited ramps and state latency.
+        return 1.5 * dq**2 / (2.0 * fr3.DDQ_MAX * self.factor)
+
+    # --- runtime ----------------------------------------------------------------
+
+    def monitor(self, q: np.ndarray, dq: np.ndarray, lookahead: float = 0.1) -> str | None:
+        """Violation that is getting worse within ``lookahead`` seconds, or None."""
+        q_next = q + dq * lookahead
+        m_now, m_next = self.joint_margins(q), self.joint_margins(q_next)
+        bad = (m_next < 0) & (m_next < m_now - _EPS)
+        if bad.any():
+            joint = int(np.argmax(bad)) % fr3.DOF + 1
+            return f"joint {joint} is moving out of its operating range"
+        return self._workspace_violation(q_next, q)
+
+
+def _axis_angle(rotvec: np.ndarray) -> np.ndarray:
+    angle = np.linalg.norm(rotvec)
+    if angle < 1e-12:
+        return np.eye(3)
+    k = rotvec / angle
+    kx = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + np.sin(angle) * kx + (1 - np.cos(angle)) * kx @ kx
