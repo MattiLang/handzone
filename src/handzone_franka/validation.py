@@ -36,8 +36,7 @@ class Plan:
 
     kind: str  # "joints" | "joint_path" | "linear"
     waypoints: list[np.ndarray]  # joint goals; for "linear" the IK-sampled path
-    pose: np.ndarray | None = None  # TCP target for "linear"
-    elbow: float | None = None
+    line: tuple[np.ndarray, np.ndarray] | None = None  # TCP start and end of a "linear" move
 
     @property
     def q_goal(self) -> np.ndarray:
@@ -132,7 +131,13 @@ class Validator:
         return result.q
 
     def plan_linear(self, start: np.ndarray, pose: np.ndarray) -> Plan:
-        """Straight TCP line at constant elbow, IK-sampled every 1 cm / 2 deg."""
+        """Straight TCP line at constant elbow, IK-sampled every 1 cm / 2 deg.
+
+        The line is executed as this joint path, not as a Cartesian command: the
+        robot then runs exactly the configurations checked here, and the
+        controller's own redundancy resolution (which the simulator does not
+        model) cannot swing the arm away from the line.
+        """
         self.check_start(start)
         frames = fr3.forward_frames(start, self.tcp)
         p0, r0 = frames[-1][:3, 3], frames[-1][:3, :3]
@@ -150,7 +155,15 @@ class Validator:
             if violation:
                 raise Rejected("workspace", f"Line leaves the allowed workspace: {violation}.")
             path.append(q)
-        return Plan("linear", path, pose=pose, elbow=elbow)
+        return Plan("linear", path, line=(p0.copy(), pose[:3, 3].copy()))
+
+    def line_deviation(self, q: np.ndarray, line: tuple[np.ndarray, np.ndarray]) -> float:
+        """Distance [m] of the TCP at ``q`` from the segment ``line``."""
+        p = fr3.forward(q, self.tcp)[:3, 3]
+        a, b = line
+        d = b - a
+        s = float(np.clip(np.dot(p - a, d) / np.dot(d, d), 0.0, 1.0)) if np.dot(d, d) > 0 else 0.0
+        return float(np.linalg.norm(p - (a + s * d)))
 
     # --- jogging --------------------------------------------------------------
 

@@ -58,6 +58,7 @@ class _Active:
     kind: str  # "move" | "jog"
     jog_mode: str | None = None
     goal: np.ndarray | None = None
+    line: tuple[np.ndarray, np.ndarray] | None = None  # TCP segment of a linear move
     dispatched: bool = False
     started: float = field(default_factory=time.monotonic)
 
@@ -177,11 +178,9 @@ class Driver:
         snap = await self._fresh_state()
         plan = await self._run(None, self._plan, snap.q, request.target)
         self._check_epoch(request.epoch)  # a stop may have arrived while planning
-        await self._begin(_Active(request.id, "move", goal=plan.q_goal), q_goal=list(plan.q_goal))
-        if plan.kind == "linear":
-            await self._run(self._arm_pool, self.backend.move_linear, plan.pose, plan.elbow, request.speed)
-        else:
-            await self._run(self._arm_pool, self.backend.move_joints, plan.waypoints, request.speed)
+        await self._begin(_Active(request.id, "move", goal=plan.q_goal, line=plan.line), q_goal=list(plan.q_goal))
+        # linear moves too run as their checked joint path (see Validator.plan_linear)
+        await self._run(self._arm_pool, self.backend.move_joints, plan.waypoints, request.speed)
         self._mark_dispatched(request.id)
 
     async def _jog(self, request: Jog) -> None:
@@ -324,11 +323,17 @@ class Driver:
 
         active = self._active
         if active is not None and active.dispatched:
-            violation = self.validator.monitor(snap.q, snap.dq)
+            violation, code = self.validator.monitor(snap.q, snap.dq), None
+            if violation:
+                code = "joint_limits" if violation.startswith("joint") else "workspace"
+            elif active.line is not None:
+                deviation = self.validator.line_deviation(snap.q, active.line)
+                if deviation > self.cfg.policy.max_path_deviation:
+                    violation = f"the tool left the straight line by {deviation * 1000:.0f} mm"
+                    code = "path_deviation"
             if violation:
                 log.warning("Runtime monitor stop: %s", violation)
                 self.epoch += 1
-                code = "joint_limits" if violation.startswith("joint") else "workspace"
                 await self._finish("aborted", code, violation)
                 await self._stop_arm()
             elif not status.running and self._active is active:

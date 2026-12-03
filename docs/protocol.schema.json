@@ -655,7 +655,8 @@
                   "client_disconnected",
                   "expired",
                   "recovery_failed",
-                  "not_allowed"
+                  "not_allowed",
+                  "path_deviation"
                 ],
                 "type": "string"
               },
