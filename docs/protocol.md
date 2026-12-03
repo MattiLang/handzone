@@ -37,6 +37,12 @@ On connect the driver sends a `description`, then `state` messages at about 50 H
 
 `mode`: `idle`, `moving`, `jogging`, `error`, `guiding` (hand-guided via the
 pilot buttons), `user_stopped` (enabling device released / stop pressed).
+While a stopped command is braking, `mode` stays `moving`/`jogging`.
+
+`dq` is the *measured* joint velocity. While the robot's controller tracks a
+trajectory it can briefly exceed the commanded value (on the FR3 about 3 % at
+10 % dynamics); the commanded velocities themselves stay within
+`dq_max` × `max_dynamics_factor` × `speed`.
 
 If the connection closes or stops answering WebSocket pings (about 1.5 s),
 the driver **stops all motion**.
@@ -65,6 +71,11 @@ Each command gets `{"type": "result", "id": ..., "status": "accepted"}` or
 `"rejected"`. An accepted command then ends with exactly one final status.
 A new `move` or `jog` **preempts** the running one (smoothly, without stopping
 in between).
+
+`stop` brings the arm to rest with a jerk-limited stop. The running command
+ends `aborted` with code `stopped` and a `message`, and the `stop` result
+follows; both are sent **once the arm is at rest**. A runtime-monitor stop
+likewise ends its command only when the arm is at rest.
 
 ### Move targets
 
