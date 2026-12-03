@@ -14,7 +14,7 @@ import uuid
 
 import numpy as np
 import pytest
-from conftest import READY
+from conftest import READY, ROOT
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
@@ -194,6 +194,28 @@ async def test_linear_move(c: Client):
     assert result["status"] == "succeeded", result
     await c.settle()
     assert np.linalg.norm(np.array(c.state["tcp_position"]) - position) < 0.005
+
+
+@scenario
+async def test_linear_move_stays_on_its_line(c: Client):
+    # This straight descent made the arm swing ~200 mm off the line when it was sent to the
+    # simulator as a Cartesian command; it now runs as the checked joint path.
+    poses = json.loads((ROOT / "tests/fixtures/recorded_poses.json").read_text())["poses"]
+    q_approach = np.radians(poses["Place_Approach"]["joint_deg"])
+    assert (await c.move({"kind": "joints", "q": list(q_approach)}, speed=1.0))["status"] == "succeeded"
+    await c.settle()
+    start = np.array(c.state["tcp_position"])
+    goal = np.array([start[0], start[1], 0.02])
+    command_id = await c.send({"type": "move", "speed": 0.5, "target": {
+        "kind": "linear", "position": list(goal), "orientation": c.state["tcp_orientation"]}})
+    deviation, direction = 0.0, (goal - start) / np.linalg.norm(goal - start)
+    while not any(r["status"] in FINAL for r in c.results(command_id)):
+        r = np.array(c.state["tcp_position"]) - start
+        deviation = max(deviation, float(np.linalg.norm(r - direction * (r @ direction))))
+        await asyncio.sleep(0.01)
+    result = await c.final(command_id)
+    assert result["status"] == "succeeded", result
+    assert deviation < 0.005
 
 
 @scenario
