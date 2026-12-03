@@ -55,6 +55,8 @@ import type {
 import type { CallbackFn } from '.'
 
 export interface MotionClientToServer {
+	/** Controlled stop; accepted from every participant, also while paused. Not an emergency stop function. */
+	'motion:emergency_stop': () => void
 	'motion:conveyor_pulse_decode': (payload: MotionConveyorPulseDecodeIn) => void
 	'motion:encoder_enable_pulse_decode': (payload: MotionEncoderEnablePulseDecodeIn) => void
 	'motion:encoder_enable_set_tick_count': (payload: MotionEncoderEnableSetTickCountIn) => void

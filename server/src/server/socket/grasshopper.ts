@@ -23,10 +23,13 @@ import type { Logger } from 'winston'
 import { gunzipSync } from 'zlib'
 import type { GrasshopperProgramIn, GrasshopperRunIn, GrasshopperMeshesIn } from '@/types/Socket/Grasshopper'
 import type { NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData } from './interface'
+import { guard, type RobotControl } from './control'
 
-export const handleGrasshopperEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, logger: Logger) => {
+export const handleGrasshopperEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, control: RobotControl, logger: Logger) => {
+
+	const onReject = (reason: string) => logger.warn(`Rejected robot command: ${reason}`, { user: socket.data.user.id })
 	// handle the grasshopper:program event
-	socket.on('grasshopper:program', (data: GrasshopperProgramIn) => {
+	socket.on('grasshopper:program', guard(socket, control, (data: GrasshopperProgramIn) => {
 		try {
 			let program = data.program ?? ''
 			if (data.compressed) {
@@ -59,14 +62,14 @@ export const handleGrasshopperEvents = (socket: Socket<NamespaceClientToServerEv
 		} catch (err) {
 			logger.error('Failed to process grasshopper:program', { error: (err as Error)?.message })
 		}
-	})
+	}, { program: true, onReject }))
 
 	// handle the grasshopper:simulate event
-	socket.on('grasshopper:run', (data: GrasshopperRunIn) => {
+	socket.on('grasshopper:run', guard(socket, control, (data: GrasshopperRunIn) => {
 		data.run ? socket.data.robot.send('resume program\n') : socket.data.robot.send('pause program\n')
 		// Broadcast run state to all Unity clients so they can start/stop local playback
 		socket.nsp.emit('grasshopper:run', data)
-	})
+	}, { onReject }))
 
 	// handle the grasshopper:simulate event
 	socket.on('grasshopper:meshes', (data: GrasshopperMeshesIn) => {

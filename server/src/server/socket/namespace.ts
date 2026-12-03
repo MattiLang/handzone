@@ -66,16 +66,19 @@ export const initNamespace = (namespace: Namespace<NamespaceClientToServerEvents
 
 		// handle socket disconnection
 		socket.on('disconnect', () => {
-			// do nothing
+			// stop the robot if this socket was controlling it
+			robot.control.disconnected(socket).then(ownerLeft => {
+				if (ownerLeft) namespace.emit('unity:pendant', { owner: '' })
+			}).catch(e => logger.error('Could not stop the robot after a disconnect', { error: (e as Error)?.message }))
 		})
 
 		// handle all the incoming events
-		handleMotionEvents(socket)
-		handleGrasshopperEvents(socket, logger)
+		handleMotionEvents(socket, robot.control, logger)
+		handleGrasshopperEvents(socket, robot.control, logger)
 		handleRealtimeEvents(socket)
-		handleInterfacesEvents(socket)
-		handleInternalsEvents(socket)
-		handleUnityEvents(socket, players)
+		handleInterfacesEvents(socket, robot.control, logger)
+		handleInternalsEvents(socket, robot.control, logger)
+		handleUnityEvents(socket, robot.control, players, logger)
 
 		// forward video events
 		robot.video?.forEach(video => {

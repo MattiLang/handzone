@@ -56,6 +56,11 @@ export const pause = async (req: Request, res: Response) => {
 	}
 
 	robot.paused = parsed.data.paused
+	if (robot.paused) {
+		// nobody holds the pendant while paused, and the robot comes to rest
+		robot.control.releasePendant()
+		await robot.control.stop('paused by a teacher')
+	}
 	namespace.nsp.emit('unity:pendant', { owner: 'paused' })
 	return res.status(204).send()
 }
