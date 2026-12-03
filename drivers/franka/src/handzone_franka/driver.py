@@ -1,0 +1,387 @@
+"""Command lifecycle, epochs, deadman jogging, runtime monitoring.
+
+The driver is transport-agnostic: the server attaches one client by giving it
+an async ``send`` callable and forwards raw JSON messages to ``handle``.
+
+Concurrency: everything here runs on one asyncio loop. Blocking work runs on
+executors: ``_arm`` (one thread, serialises robot commands), ``_io`` (state
+reads), ``_grip`` (gripper commands block for seconds), and the loop's default
+executor for planning. Because planning happens off-loop, a ``stop`` can arrive
+while a command is being planned; the epoch is re-checked right before
+dispatch so a stopped command can never start afterwards.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+import numpy as np
+from pydantic import ValidationError
+
+from . import fr3
+from .backend import FrankyBackend, Snapshot
+from .config import Config
+from .protocol import (
+    Description,
+    Gripper,
+    Jog,
+    JointLimits,
+    JointPathTarget,
+    JointsTarget,
+    LinearTarget,
+    Move,
+    PoseTarget,
+    Preview,
+    Recover,
+    Result,
+    State,
+    Stop,
+    request_adapter,
+)
+from .validation import Plan, Rejected, Validator
+
+log = logging.getLogger(__name__)
+
+JOINT_NAMES = [f"fr3_joint{i}" for i in range(1, 8)]
+_PREVIEW_MAX_WAYPOINTS = 50
+
+
+@dataclass
+class _Active:
+    id: str
+    kind: str  # "move" | "jog"
+    jog_mode: str | None = None
+    goal: np.ndarray | None = None
+    dispatched: bool = False
+    started: float = field(default_factory=time.monotonic)
+
+
+class Driver:
+    def __init__(self, config: Config, backend: FrankyBackend):
+        self.cfg = config
+        self.backend = backend
+        self.validator = Validator(config)
+        self.epoch = 0
+        self._send: Callable[[str], Awaitable[None]] | None = None
+        self._arm_pool = ThreadPoolExecutor(1, thread_name_prefix="arm")
+        self._io_pool = ThreadPoolExecutor(1, thread_name_prefix="state")
+        self._grip_pool = ThreadPoolExecutor(1, thread_name_prefix="gripper")
+        self._active: _Active | None = None
+        self._gripper_command: str | None = None
+        self._gripper_stopped = False
+        self._snapshot: Snapshot | None = None
+        self._gripper_state = None
+        self._in_error = False
+        self._seq = 0
+
+    # --- client attachment -----------------------------------------------------
+
+    @property
+    def has_client(self) -> bool:
+        return self._send is not None
+
+    async def attach(self, send: Callable[[str], Awaitable[None]]) -> None:
+        self._send = send
+        self.epoch += 1
+        log.info("Client attached (epoch %d)", self.epoch)
+        await self._emit(self.description())
+
+    async def detach(self) -> None:
+        self._send = None
+        log.info("Client detached: stopping any motion")
+        await self._stop(code="client_disconnected")
+
+    def description(self) -> Description:
+        caps = ["move.joints", "move.joint_path", "move.pose", "move.linear", "preview",
+                "jog.joint", "jog.cartesian", "elbow", "recover"]
+        if self.backend.gripper is not None:
+            caps.append("gripper")
+        return Description(
+            session_kind=self.cfg.robot.kind, joint_names=JOINT_NAMES,
+            limits=JointLimits(q_min=list(self.validator.q_min), q_max=list(self.validator.q_max),
+                               dq_max=list(fr3.DQ_MAX)),
+            max_dynamics_factor=self.cfg.policy.max_dynamics_factor,
+            gripper_max_width=self.backend.gripper_max_width, capabilities=caps, epoch=self.epoch)
+
+    # --- requests -----------------------------------------------------------------
+
+    async def handle(self, raw: str | bytes) -> None:
+        try:
+            request = request_adapter.validate_json(raw)
+        except ValidationError as e:
+            first = e.errors()[0]
+            where = ".".join(str(p) for p in first["loc"])
+            await self._result(_raw_id(raw), "rejected", "invalid_request", f"{where}: {first['msg']}")
+            return
+        try:
+            match request:
+                case Stop():
+                    await self._stop(code="stopped")
+                    await self._result(request.id, "succeeded")
+                case Preview():
+                    await self._preview(request)
+                case Move():
+                    await self._move(request)
+                case Jog():
+                    await self._jog(request)
+                case Gripper():
+                    await self._gripper(request)
+                case Recover():
+                    await self._recover(request)
+        except Rejected as r:
+            await self._result(request.id, "rejected", r.code, r.message)
+
+    def _check_epoch(self, epoch: int) -> None:
+        if epoch != self.epoch:
+            raise Rejected("stale_epoch", f"Command from epoch {epoch}; current epoch is {self.epoch}.")
+
+    async def _fresh_state(self) -> Snapshot:
+        snap = await self._run(self._io_pool, self.backend.read)
+        if snap.has_errors:
+            raise Rejected("robot_error", f"Robot is in an error state ({snap.errors}); recover first.")
+        return snap
+
+    def _plan(self, q: np.ndarray, target) -> Plan:
+        v = self.validator
+        match target:
+            case JointsTarget():
+                return v.plan_joints(q, [np.array(target.q)], "joints")
+            case JointPathTarget():
+                return v.plan_joints(q, [np.array(w) for w in target.waypoints], "joint_path")
+            case PoseTarget():
+                v.check_start(q)
+                pose = fr3.pose_matrix(target.position, target.orientation)
+                goal = v.solve_pose(pose, q, target.elbow)
+                return v.plan_joints(q, [goal], "joints")
+            case LinearTarget():
+                return v.plan_linear(q, fr3.pose_matrix(target.position, target.orientation))
+        raise AssertionError(target)
+
+    async def _preview(self, request: Preview) -> None:
+        snap = await self._run(self._io_pool, self.backend.read)
+        plan = await self._run(None, self._plan, snap.q, request.target)
+        waypoints = plan.waypoints[:: max(1, len(plan.waypoints) // _PREVIEW_MAX_WAYPOINTS)]
+        if waypoints[-1] is not plan.q_goal:
+            waypoints.append(plan.q_goal)
+        await self._result(request.id, "succeeded", q_goal=list(plan.q_goal),
+                           waypoints=[list(w) for w in waypoints])
+
+    async def _move(self, request: Move) -> None:
+        self._check_epoch(request.epoch)
+        snap = await self._fresh_state()
+        plan = await self._run(None, self._plan, snap.q, request.target)
+        self._check_epoch(request.epoch)  # a stop may have arrived while planning
+        await self._begin(_Active(request.id, "move", goal=plan.q_goal), q_goal=list(plan.q_goal))
+        if plan.kind == "linear":
+            await self._run(self._arm_pool, self.backend.move_linear, plan.pose, plan.elbow, request.speed)
+        else:
+            await self._run(self._arm_pool, self.backend.move_joints, plan.waypoints, request.speed)
+        self._mark_dispatched(request.id)
+
+    async def _jog(self, request: Jog) -> None:
+        self._check_epoch(request.epoch)
+        expected = 7 if request.mode == "joint" else 6
+        if len(request.velocity) != expected:
+            raise Rejected("invalid_request", f"{request.mode} jog needs {expected} velocity values.")
+        ttl = min(request.ttl_ms, self.cfg.policy.max_jog_ttl_ms)
+        horizon = ttl / 1000 + 1 / self.cfg.server.state_rate_hz
+        refresh = self._active is not None and self._active.id == request.id and self._active.kind == "jog"
+        snap = await self._fresh_state()
+        velocity = np.array(request.velocity)
+        try:
+            if request.mode == "joint":
+                dq = self.validator.limit_joint_jog(snap.q, velocity, horizon)
+                if np.any(velocity != 0) and not np.any(dq != 0):
+                    raise Rejected("joint_limits", "Jog direction is blocked by the joint operating range.")
+            else:
+                twist = self.validator.limit_cartesian_jog(snap.q, velocity, horizon)
+        except Rejected as r:
+            if not refresh:
+                raise
+            # The jog was already accepted: end it with a single final status.
+            self.epoch += 1
+            await self._finish("aborted", r.code, r.message)
+            await self._stop_arm()
+            return
+        self._check_epoch(request.epoch)
+        if not refresh:
+            await self._begin(_Active(request.id, "jog", jog_mode=request.mode))
+        if request.mode == "joint":
+            await self._run(self._arm_pool, self.backend.jog_joints, dq, ttl)
+        else:
+            await self._run(self._arm_pool, self.backend.jog_cartesian, twist, ttl)
+        self._mark_dispatched(request.id)
+
+    async def _gripper(self, request: Gripper) -> None:
+        self._check_epoch(request.epoch)
+        if self.backend.gripper is None:
+            raise Rejected("gripper_unavailable", "No gripper is configured.")
+        if self._gripper_command is not None:
+            raise Rejected("busy", f"Gripper is executing {self._gripper_command}.")
+        max_width = self.backend.gripper_max_width
+        if request.action == "move" and (request.width is None or request.width > max_width):
+            raise Rejected("invalid_request", f"move needs a width between 0 and {max_width:.3f} m.")
+        if request.width is not None and request.width > max_width:
+            raise Rejected("invalid_request", f"width exceeds {max_width:.3f} m.")
+        force = request.force if request.force is not None else 20.0
+        if force > self.cfg.policy.max_gripper_force:
+            raise Rejected("not_allowed", f"force exceeds {self.cfg.policy.max_gripper_force} N.")
+        self._gripper_command, self._gripper_stopped = request.id, False
+        await self._result(request.id, "accepted")
+        try:
+            ok = await self._run(self._grip_pool, self.backend.gripper_command,
+                                 request.action, request.width, request.speed, force)
+            error = None
+        except Exception as e:  # libfranka gripper exceptions
+            ok, error = False, str(e)
+        finally:
+            self._gripper_command = None
+        if self._gripper_stopped:
+            await self._result(request.id, "aborted", "stopped")
+        elif ok:
+            await self._result(request.id, "succeeded")
+        else:
+            await self._result(request.id, "aborted", "gripper_failed",
+                               error or ("No object grasped." if request.action == "grasp" else None))
+
+    async def _recover(self, request: Recover) -> None:
+        self._check_epoch(request.epoch)
+        await self._result(request.id, "accepted")
+        ok = await self._run(self._arm_pool, self.backend.recover)
+        self.epoch += 1
+        self._in_error = not ok
+        log.warning("Explicit error recovery requested: %s", "succeeded" if ok else "FAILED")
+        await self._result(request.id, "succeeded" if ok else "aborted", None if ok else "recovery_failed")
+
+    # --- active command bookkeeping --------------------------------------------
+
+    async def _begin(self, active: _Active, **result_fields) -> None:
+        if self._active is not None:
+            await self._finish("preempted")
+        self._active = active
+        await self._result(active.id, "accepted", **result_fields)
+
+    def _mark_dispatched(self, command_id: str) -> None:
+        if self._active is not None and self._active.id == command_id:
+            self._active.dispatched = True
+
+    async def _finish(self, status: str, code: str | None = None, message: str | None = None,
+                      final_error: float | None = None) -> None:
+        active, self._active = self._active, None
+        if active is not None:
+            await self._result(active.id, status, code, message, final_error=final_error)
+
+    async def _stop_arm(self) -> None:
+        await self._run(self._arm_pool, self.backend.stop)
+
+    async def _stop(self, code: str) -> None:
+        self.epoch += 1
+        if self._gripper_command is not None:
+            self._gripper_stopped = True
+            await self._run(self._io_pool, self.backend.gripper_stop)
+        await self._finish("aborted", code)
+        await self._stop_arm()
+
+    # --- state loop ---------------------------------------------------------------
+
+    async def run_state_loop(self) -> None:
+        period = 1.0 / self.cfg.server.state_rate_hz
+        tick = 0
+        while True:
+            started = time.monotonic()
+            try:
+                await self._tick(tick)
+            except Exception:
+                log.exception("State loop iteration failed")
+            tick += 1
+            await asyncio.sleep(max(0.0, period - (time.monotonic() - started)))
+
+    async def _tick(self, tick: int) -> None:
+        snap = await self._run(self._io_pool, self.backend.read)
+        status = await self._run(self._io_pool, self.backend.poll)
+        self._snapshot = snap
+        if tick % 10 == 0 and self.backend.gripper is not None and self._gripper_command is None:
+            self._gripper_state = await self._run(self._io_pool, self.backend.gripper_state)
+
+        if snap.has_errors and not self._in_error:
+            self._in_error = True
+            self.epoch += 1
+            log.error("Robot error: %s", snap.errors)
+            await self._finish("aborted", "robot_error", snap.errors)
+            if self.cfg.policy.recovery == "automatic":
+                ok = await self._run(self._arm_pool, self.backend.recover)
+                self.epoch += 1
+                self._in_error = not ok
+                log.warning("Automatic recovery (simulation): %s", ok)
+        elif not snap.has_errors:
+            self._in_error = False
+
+        active = self._active
+        if active is not None and active.dispatched:
+            violation = self.validator.monitor(snap.q, snap.dq)
+            if violation:
+                log.warning("Runtime monitor stop: %s", violation)
+                self.epoch += 1
+                code = "joint_limits" if violation.startswith("joint") else "workspace"
+                await self._finish("aborted", code, violation)
+                await self._stop_arm()
+            elif not status.running and self._active is active:
+                if status.error:
+                    await self._finish("aborted", "robot_error", status.error)
+                elif active.kind == "jog":
+                    await self._finish("succeeded", "expired")
+                else:
+                    await self._finish("succeeded", final_error=float(np.max(np.abs(snap.q - active.goal))))
+        elif status.error:
+            log.warning("Motion error without active command: %s", status.error)
+
+        await self._emit(self._state_message(snap))
+
+    def _state_message(self, snap: Snapshot) -> State:
+        self._seq += 1
+        if snap.has_errors:
+            mode = "error"
+        elif self._active is not None:
+            mode = "jogging" if self._active.kind == "jog" else "moving"
+        else:
+            mode = snap.robot_mode if snap.robot_mode in ("guiding", "user_stopped") else "idle"
+        grip = self._gripper_state
+        return State(
+            seq=self._seq, time=time.time(), epoch=self.epoch, mode=mode,
+            q=list(snap.q), dq=list(snap.dq), tcp_position=list(snap.tcp[:3, 3]),
+            tcp_orientation=list(fr3.matrix_to_quaternion(snap.tcp[:3, :3])), elbow=snap.elbow,
+            gripper_width=None if grip is None else grip.width,
+            gripper_grasped=None if grip is None else grip.grasped,
+            active_command=None if self._active is None else self._active.id,
+            error=snap.errors)
+
+    # --- helpers --------------------------------------------------------------------
+
+    async def _run(self, pool, fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(pool, fn, *args)
+
+    async def _result(self, command_id, status, code=None, message=None, **fields) -> None:
+        await self._emit(Result(id=command_id, status=status, code=code, message=message, **fields))
+
+    async def _emit(self, message) -> None:
+        send = self._send
+        if send is None:
+            return
+        try:
+            await send(message.model_dump_json())
+        except Exception as e:  # connection closing; detach() handles the rest
+            log.debug("Send failed: %s", e)
+
+
+def _raw_id(raw: str | bytes) -> str | None:
+    try:
+        value = json.loads(raw).get("id")
+        return value if isinstance(value, str) else None
+    except (ValueError, AttributeError):
+        return None
