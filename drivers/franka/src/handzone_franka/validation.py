@@ -122,7 +122,19 @@ class Validator:
             previous = goal
         return Plan(kind, [np.asarray(g, float) for g in goals])
 
+    def check_target_position(self, position: np.ndarray) -> None:
+        """Rejects a TCP target below the table clearance or outside the allowed box."""
+        below = self._z_floor[-1] - position[2]
+        if below > 0:
+            raise Rejected("workspace", f"Target is {below * 1000:.0f} mm below the table clearance.")
+        for axis, value, low, high in zip("xyz", position, self._box_min, self._box_max, strict=True):
+            if value < low or value > high:
+                side, by = ("below", low - value) if value < low else ("above", value - high)
+                raise Rejected("workspace", f"Target is outside the allowed workspace ({axis} {side} it by "
+                                            f"{by * 1000:.0f} mm).")
+
     def solve_pose(self, pose: np.ndarray, seed: np.ndarray, elbow: float | None) -> np.ndarray:
+        self.check_target_position(pose[:3, 3])
         result = fr3.inverse(pose, seed, self.q_min, self.q_max, elbow=elbow, tcp=self.tcp)
         if result.q is None:
             raise Rejected("unreachable",
@@ -139,6 +151,7 @@ class Validator:
         model) cannot swing the arm away from the line.
         """
         self.check_start(start)
+        self.check_target_position(pose[:3, 3])
         frames = fr3.forward_frames(start, self.tcp)
         p0, r0 = frames[-1][:3, 3], frames[-1][:3, :3]
         rot = fr3.rotation_error(pose[:3, :3], r0)

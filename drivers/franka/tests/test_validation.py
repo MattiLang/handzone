@@ -90,9 +90,21 @@ def test_linear_plan_into_the_table_is_rejected(v):
     assert e.value.code in ("workspace", "unreachable")
 
 
+def test_target_below_the_table_or_outside_the_box_is_a_workspace_rejection(v):
+    goal = fr3.forward(READY, v.tcp)
+    goal[2, 3] = -0.05
+    with pytest.raises(Rejected) as e:
+        v.plan_linear(READY, goal)
+    assert e.value.code == "workspace" and "below the table" in e.value.message
+    goal[2, 3], goal[0, 3] = 0.3, 1.5
+    with pytest.raises(Rejected) as e:
+        v.solve_pose(goal, READY, None)
+    assert e.value.code == "workspace" and "x above" in e.value.message
+
+
 def test_unreachable_pose_is_rejected(v):
     with pytest.raises(Rejected) as e:
-        v.solve_pose(fr3.pose_matrix([1.5, 0, 0.5], [1, 0, 0, 0]), READY, None)
+        v.solve_pose(fr3.pose_matrix([0.85, 0.8, 1.1], [1, 0, 0, 0]), READY, None)  # inside the box, beyond reach
     assert e.value.code == "unreachable"
 
 
