@@ -73,6 +73,15 @@ def test_linear_plan_keeps_elbow_and_follows_the_line(v):
     assert np.linalg.norm(fr3.forward(plan.q_goal, v.tcp)[:3, 3] - goal[:3, 3]) < 1e-5
 
 
+def test_line_deviation_is_distance_to_the_segment(v):
+    start = fr3.forward(READY, v.tcp)[:3, 3]
+    line = (start, start + [0.0, 0.0, -0.1])
+    assert v.line_deviation(READY, line) == pytest.approx(0.0, abs=1e-9)
+    assert v.line_deviation(READY, (start + [0.03, 0.0, 0.0], start + [0.03, 0.0, -0.1])) == pytest.approx(0.03)
+    # beyond the end of the segment the distance is to the end point
+    assert v.line_deviation(READY, (start + [0.0, 0.0, -0.04], start + [0.0, 0.0, -0.1])) == pytest.approx(0.04)
+
+
 def test_linear_plan_into_the_table_is_rejected(v):
     goal = fr3.forward(READY, v.tcp)
     goal[2, 3] = -0.05

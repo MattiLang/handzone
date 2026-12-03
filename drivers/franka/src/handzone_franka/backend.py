@@ -30,14 +30,12 @@ _MIN_GRASP_WIDTH = 0.003  # [m] narrower than this counts as "closed on nothing"
 class Control(Enum):
     JOINT_POSITION = "joint_position"
     JOINT_VELOCITY = "joint_velocity"
-    CARTESIAN_POSE = "cartesian_pose"
     CARTESIAN_VELOCITY = "cartesian_velocity"
 
 
 _STOP_MOTION = {
     Control.JOINT_POSITION: franky.JointStopMotion,
     Control.JOINT_VELOCITY: franky.JointVelocityStopMotion,
-    Control.CARTESIAN_POSE: franky.CartesianStopMotion,
     Control.CARTESIAN_VELOCITY: franky.CartesianVelocityStopMotion,
 }
 
@@ -137,13 +135,6 @@ class FrankyBackend:
                 [franky.JointWaypoint(franky.JointState(list(q))) for q in waypoints],
                 relative_dynamics_factor=factor)
         self._start(Control.JOINT_POSITION, motion)
-
-    def move_linear(self, pose: np.ndarray, elbow: float, speed: float) -> None:
-        q = fr3.matrix_to_quaternion(pose[:3, :3])
-        target = franky.RobotPose(franky.Affine(pose[:3, 3], q),
-                                  franky.ElbowState(elbow, self.robot.state.elbow.joint_4_flip))
-        motion = franky.CartesianMotion(target, relative_dynamics_factor=franky.RelativeDynamicsFactor(speed))
-        self._start(Control.CARTESIAN_POSE, motion)
 
     def jog_joints(self, dq: np.ndarray, ttl_ms: int) -> None:
         self._start(Control.JOINT_VELOCITY, franky.JointVelocityMotion(list(dq), duration=franky.Duration(ttl_ms)))
