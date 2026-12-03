@@ -296,16 +296,15 @@ namespace Schema.Socket.Motion
         public double Mode { get; set; }
 
         /// <summary>
-        /// Target pose (note: only position is used in Fixed orientation mode). Pose_to can also be
-        /// specified as joint positions, then forward kinematics is used to calculate the
-        /// corresponding pose.
+        /// Target pose (note: only position is used in Fixed orientation mode). Given as a TCP
+        /// pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector).
         /// </summary>
         [JsonProperty("pose_to")]
         public List<double> PoseTo { get; set; }
 
         /// <summary>
-        /// Path point (note: only position is used). Pose_via can also be specified as joint
-        /// positions, then forward kinematics is used to calculate the corresponding pose.
+        /// Path point (note: only position is used).
+        /// Given as a TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector).
         /// </summary>
         [JsonProperty("pose_via")]
         public List<double> PoseVia { get; set; }
@@ -379,8 +378,8 @@ namespace Schema.Socket.Motion
         public double A { get; set; }
 
         /// <summary>
-        /// Target pose (pose can also be specified as joint positions, then forward kinematics is
-        /// used to calculate the corresponding pose).
+        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation
+        /// vector).
         /// </summary>
         [JsonProperty("pose")]
         public List<double> Pose { get; set; }
@@ -417,8 +416,8 @@ namespace Schema.Socket.Motion
         public double A { get; set; }
 
         /// <summary>
-        /// Target pose (pose can also be specified as joint positions, then forward kinematics is
-        /// used to calculate the corresponding pose).
+        /// Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation
+        /// vector).
         /// </summary>
         [JsonProperty("pose")]
         public List<double> Pose { get; set; }

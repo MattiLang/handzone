@@ -142,9 +142,9 @@ export type MotionGetTargetTCPSpeedAlongPathCallback = {
 	* Move Circular: Move to position (circular in tool-space).
 	* TCP moves on the circular arc segment from current pose, through pose_via to pose_to. Accelerates to and moves with constant tool speed v. Use the mode parameter to define the orientation interpolation. */
 export type MotionMoveCIn = {
-	/** Path point (note: only position is used). Pose_via can also be specified as joint positions, then forward kinematics is used to calculate the corresponding pose. */
+	/** Path point: TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector) (note: only position is used). */
 	pose_via: number[]
-	/** Target pose (note: only position is used in Fixed orientation mode). Pose_to can also be specified as joint positions, then forward kinematics is used to calculate the corresponding pose. */
+	/** Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector) (note: only position is used in Fixed orientation mode). */
 	pose_to: number[]
 	/** Tool acceleration [m/s^2] (default: 1.2). */
 	a: number
@@ -175,7 +175,7 @@ export type MotionMoveJIn = {
 
 /** Move to position (linear in tool-space). */
 export type MotionMoveLIn = {
-	/** Target pose (pose can also be specified as joint positions, then forward kinematics is used to calculate the corresponding pose). */
+	/** Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector). */
 	pose: number[]
 	/** Tool acceleration [m/s^2] (default: 1.2). */
 	a: number
@@ -189,7 +189,7 @@ export type MotionMoveLIn = {
 
 /** Move Process: Blend circular (in tool-space) and move linear (in tool-space) to position. Accelerates to and moves with constant tool speed v. */
 export type MotionMovePIn = {
-	/** Target pose (pose can also be specified as joint positions, then forward kinematics is used to calculate the corresponding pose). */
+	/** Target TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector). */
 	pose: number[]
 	/** Tool acceleration [m/s^2] (default: 1.2). */
 	a: number

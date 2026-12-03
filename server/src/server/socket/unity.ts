@@ -21,8 +21,12 @@
 import type { Socket } from 'socket.io'
 import type { NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData } from './interface'
 import type { PlayerData } from '@/types/Socket/Unity'
+import type { Logger } from 'winston'
+import { guard, type RobotControl } from './control'
 
-export const handleUnityEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, players: Map<string, PlayerData>) => {
+export const handleUnityEvents = (socket: Socket<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, control: RobotControl, players: Map<string, PlayerData>, logger: Logger) => {
+
+	const onReject = (reason: string) => logger.warn(`Rejected robot command: ${reason}`, { user: socket.data.user.id })
 
 	// handle the unity:message event
 	socket.on('unity:message', ({ message }) => {
@@ -46,13 +50,12 @@ export const handleUnityEvents = (socket: Socket<NamespaceClientToServerEvents, 
 
 	// handle the unity:pendant event
 	socket.on('unity:pendant', () => {
-		if (socket.data.robot.paused) return
+		if (!control.takePendant(socket)) return
 		socket.nsp.emit('unity:pendant', { owner: socket.id })
 	})
 
 	// handle the unity:run event
-	socket.on('unity:run', ({ run }) => {
-		console.log('run', run)
+	socket.on('unity:run', guard(socket, control, ({ run }) => {
 		socket.data.robot.send(run ? 'resume program\n' : 'pause program\n')
-	})
+	}, { onReject }))
 }

@@ -24,6 +24,7 @@ import { Buffer } from 'buffer'
 import { parseRealtimeData } from '@/server/socket/realtime'
 import { VideoConnection } from './video'
 import { robots } from '.'
+import { RobotControl } from '@/server/socket/control'
 
 // import types
 import type { RobotEmitter } from './emitter'
@@ -34,6 +35,9 @@ import type { Logger } from 'winston'
 import type env from '../environment'
 
 export type RobotInfo = typeof env['ROBOTS'][number]
+
+/** Joint deceleration [rad/s^2] used to stop the robot */
+const STOP_DECELERATION = 2.0
 
 /** Listens for data from a robot over a TCP socket */
 export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
@@ -48,6 +52,8 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 	logger: Logger
 	active: boolean = false
 	paused: boolean = false
+	/** Who may command this robot; see RobotControl */
+	control: RobotControl
 
 	constructor(robot: Socket, info: RobotInfo, virtual: SessionType | null, logger: Logger) {
 		// initialize the EventEmitter
@@ -59,6 +65,7 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 		this.video = new Set()
 		this.info = info
 		this.logger = logger
+		this.control = new RobotControl(this, (message, meta) => logger.warn(message, meta))
 
 		// initialize the video connection if the robot has a camera
 		info.camera.forEach(camera => {
@@ -104,6 +111,14 @@ export class RobotConnection extends (EventEmitter as new () => RobotEmitter) {
 	getRealtimeHeader(data: Buffer) {
 		// verify the size of the package, realtime data has a fixed size of 1220 bytes, if so, return true
 		return data.length % 1220 === 0
+	}
+
+	/**
+	 * Decelerates the robot to rest and ends the program sent over this
+	 * connection. A controlled stop, not an emergency stop.
+	 */
+	async stop() {
+		await this.send(`stopj(${STOP_DECELERATION})\n`)
 	}
 
 	/** Sends an instruction to the robot */

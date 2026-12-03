@@ -11,7 +11,8 @@
     "build": "BUILDING=1 npm run build:next && npm run build:server",
     "start": "NODE_ENV=production node dist/src/server/index.js",
     "deploy": "prisma migrate deploy && npm start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "tsx --test src/server/*/__tests__/*.test.ts"
   },
   "dependencies": {
     "@headlessui/react": "^2.0.4",
