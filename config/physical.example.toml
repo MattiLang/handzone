@@ -1,0 +1,35 @@
+# Physical FR3. Copy to config/local/physical.toml (git-ignored) and fill in
+# lab-specific values. Every value below must be reviewed during commissioning.
+
+[robot]
+kind = "physical"
+host = "<robot FCI address>"
+
+[server]
+host = "127.0.0.1"   # bind to the interface the HANDZONe server uses
+port = 8765
+
+[policy]
+max_dynamics_factor = 0.1     # students on hardware: 10 % of FR3 limits
+max_jog_linear_speed = 0.05   # m/s
+max_jog_angular_speed = 0.2   # rad/s
+max_gripper_force = 20.0      # N
+recovery = "explicit"         # required for physical robots
+
+[workspace]
+# Measure in the robot base frame: table surface and the allowed TCP box.
+table_height = 0.0
+tcp_clearance = 0.005
+flange_clearance = 0.05
+link_clearance = 0.10
+box_min = [-0.3, -0.85, 0.0]
+box_max = [0.9, 0.85, 1.2]
+
+[collision]
+torque_threshold = 20.0   # Nm
+force_threshold = 30.0    # N
+
+[end_effector]
+# Must match the end-effector configuration in Desk (custom fingers!).
+translation = [0.0, 0.0, 0.1034]
+rotation_z_deg = -45.0
