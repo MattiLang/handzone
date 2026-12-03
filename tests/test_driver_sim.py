@@ -250,7 +250,7 @@ async def test_invalid_and_unsafe_requests_are_rejected(c: Client):
     r = await c.move({"kind": "joints", "q": list(bad)})
     assert (r["status"], r["code"]) == ("rejected", "joint_limits")
 
-    r = await c.move({"kind": "pose", "position": [1.5, 0, 0.5], "orientation": [1, 0, 0, 0]})
+    r = await c.move({"kind": "pose", "position": [0.85, 0.8, 1.1], "orientation": [1, 0, 0, 0]})  # beyond reach
     assert (r["status"], r["code"]) == ("rejected", "unreachable")
 
     r = await c.move({"kind": "joints", "q": list(READY)}, epoch=c.epoch - 1)
