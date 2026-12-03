@@ -12,7 +12,7 @@
     "start": "NODE_ENV=production node dist/src/server/index.js",
     "deploy": "prisma migrate deploy && npm start",
     "lint": "next lint",
-    "test": "tsx --test src/server/*/__tests__/*.test.ts"
+    "test": "tsx --test src/server/*/__tests__/*.test.ts src/server/*/*/__tests__/*.test.ts"
   },
   "dependencies": {
     "@headlessui/react": "^2.0.4",
@@ -36,6 +36,7 @@
     "typed-emitter": "^2.1.0",
     "winston": "^3.13.0",
     "winston-daily-rotate-file": "^5.0.0",
+    "ws": "^8.23.1",
     "znv": "^0.4.0",
     "zod": "^3.23.8"
   },
@@ -47,6 +48,7 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "@types/winston": "^2.4.4",
+    "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "^6.21.0",
     "autoprefixer": "^10.0.1",
     "eslint": "^8",
