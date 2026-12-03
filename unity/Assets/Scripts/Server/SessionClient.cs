@@ -29,6 +29,7 @@ using Schema.Socket.Grasshopper;
 using Schema.Socket.Index;
 using Schema.Socket.Interfaces;
 using Schema.Socket.Internals;
+using Schema.Socket.Motion;
 using Schema.Socket.Realtime;
 using Schema.Socket.Unity;
 using SocketIO.Serializer.NewtonsoftJson;
@@ -335,11 +336,17 @@ public class SessionClient : MonoBehaviour
 
     public void SetTCP(double[] pose) => _client.EmitAsync("motion:set_tcp", pose);
 
-    public void Speedl(double[] xd, double a, double t) => _client.EmitAsync("motion:speedl", xd, a, t);
+    // The server reads motion commands as one payload object (see schema/src/Socket/Motion.ts)
+    public void Speedl(double[] xd, double a, double t) =>
+        _client.EmitAsync("motion:speedl", new MotionSpeedLIn { Xd = new List<double>(xd), A = a, T = t });
 
-    public void MoveL(double[] pose, double a, double v, double t, double r) => _client.EmitAsync("motion:movel", pose, a, v, t, r);
+    /// <param name="pose">Cartesian TCP pose [x, y, z, rx, ry, rz] in the robot base frame (m, rotation vector)</param>
+    public void MoveL(double[] pose, double a, double v, double t, double r) =>
+        _client.EmitAsync("motion:movel", new MotionMoveLIn { Pose = new List<double>(pose), A = a, V = v, T = t, R = r });
 
-    public void MoveJ(double[] q, double a, double v, double t, double r) => _client.EmitAsync("motion:movej", q, a, v, t, r);
+    /// <param name="q">Joint positions [rad]</param>
+    public void MoveJ(double[] q, double a, double v, double t, double r) =>
+        _client.EmitAsync("motion:movej", new MotionMoveJIn { Q = new List<double>(q), A = a, V = v, T = t, R = r });
 
     public void SetToolDigitalOut(int n, bool b)
     {

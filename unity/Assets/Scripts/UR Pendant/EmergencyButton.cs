@@ -23,8 +23,27 @@ using UnityEngine;
 
 #endregion
 
+/// <summary>
+/// Stop button on the virtual teach pendant. Pressing it asks the server to bring
+/// the robot to a controlled stop; any participant may press it, also while the
+/// robot is paused.
+/// This is NOT an emergency stop function: the physical emergency stop and the
+/// robot's own safety system remain the protective measures.
+/// </summary>
 public class EmergencyButton : MonoBehaviour
 {
+    public void Press()
+    {
+        if (SessionClient.Instance == null)
+        {
+            Debug.LogWarning("Stop pressed, but there is no session to send it to");
+            return;
+        }
+
+        SessionClient.Instance.EmergencyStop();
+    }
+
+    // Kept for existing UnityEvent bindings that log interactions
     public void printTest(string word)
     {
         Debug.Log(word);
