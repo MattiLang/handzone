@@ -27,6 +27,7 @@ from handzone_franka.sim import simulator
 
 pytestmark = pytest.mark.sim
 FINAL = {"succeeded", "aborted", "preempted", "rejected"}
+_SERVED: dict = {}  # the running Driver, for tests that inspect or patch it
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +48,9 @@ def driver_url(sim_config):
             async def main():
                 ready = asyncio.Event()
                 holder["task"] = asyncio.current_task()
-                server = asyncio.create_task(run(Driver(cfg, backend), "127.0.0.1", port, ready))
+                driver = Driver(cfg, backend)
+                _SERVED["driver"] = driver
+                server = asyncio.create_task(run(driver, "127.0.0.1", port, ready))
                 await ready.wait()
                 started.set()
                 await server
@@ -297,10 +300,11 @@ async def test_stop_halts_motion_and_invalidates_old_epoch(c: Client):
     assert (await c.final(stop))["status"] == "succeeded"
     r = await c.final(cid)
     assert (r["status"], r["code"]) == ("aborted", "stopped")
-    await c.settle(0.3)
+    assert r["message"]  # shown to people in VR
+    # Both results are sent only once the arm is at rest.
     q_stopped = c.q()
     await c.settle(0.5)
-    assert np.max(np.abs(c.q() - q_stopped)) < 0.01  # at rest
+    assert np.max(np.abs(c.q() - q_stopped)) < 0.005
     assert np.max(np.abs(c.q() - goal)) > 0.3  # short of the goal
     r = await c.move({"kind": "joints", "q": list(READY)}, epoch=epoch)
     assert r["code"] == "stale_epoch"
@@ -386,3 +390,56 @@ def test_disconnect_stops_motion_and_second_client_is_refused(driver_url):
             assert np.max(np.abs(c.q() - q1)) < 0.005
             assert np.max(np.abs(c.q() - goal)) > 0.3
     asyncio.run(body())
+
+
+@scenario
+async def test_state_stream_keeps_its_rate_while_gripper_reads_block(c: Client):
+    """On hardware a gripper state read blocks until the gripper's next packet."""
+    driver = _SERVED["driver"]
+    backend = driver.backend
+    original = backend.gripper_state
+
+    def slow_gripper_state():
+        time.sleep(0.15)
+        return original()
+
+    backend.gripper_state = slow_gripper_state
+    try:
+        times = []
+        seq0 = c.state["seq"]
+        goal = READY + [0, 0, 0, 0, 0, 0, 0.6]
+        cid = await c.send({"type": "move", "target": {"kind": "joints", "q": list(goal)}, "speed": 0.5})
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            seq = c.state["seq"]
+            await c.wait_for(lambda seq=seq: c.state["seq"] != seq, timeout=1.0)
+            times.append(time.monotonic())
+        await c.final(cid)
+    finally:
+        backend.gripper_state = original
+    gaps = np.diff(times)
+    rate = (c.state["seq"] - seq0) / (times[-1] - times[0] + 1e-9)
+    assert gaps.max() < 0.08, f"state gap {gaps.max() * 1000:.0f} ms"
+    assert rate > 0.85 * 50, f"state rate {rate:.1f} Hz"
+
+
+@scenario
+async def test_commanded_joint_speed_respects_scaled_limits(c: Client):
+    """Commanded (dq_d) speeds stay within FR3 limits x session factor x speed.
+
+    The measured dq may briefly exceed them while the controller tracks the
+    trajectory; that is expected and is what the runtime monitor sees.
+    """
+    backend = _SERVED["driver"].backend
+    speed = 0.6
+    factor = _SERVED["driver"].cfg.policy.max_dynamics_factor * speed
+    peaks = np.zeros(7)
+    goal = READY + [0.5, -0.3, 0.4, 0.3, -0.5, 0.4, 0.8]
+    cid = await c.send({"type": "move", "target": {"kind": "joints", "q": list(goal)}, "speed": speed})
+    while not any(r["status"] in FINAL for r in c.results(cid)):
+        peaks = np.maximum(peaks, np.abs(backend.robot.state.dq_d))
+        await asyncio.sleep(0.002)
+    assert (await c.final(cid))["status"] == "succeeded"
+    limit = np.array(backend.robot.joint_velocity_limit.get()) * factor
+    assert np.all(peaks <= limit + 1e-3), f"commanded {np.round(peaks, 4)} > limit {np.round(limit, 4)}"
+    assert np.any(peaks > 0.9 * limit)  # the motion actually used its limits

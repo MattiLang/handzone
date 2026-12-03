@@ -4,9 +4,12 @@ The driver is transport-agnostic: the server attaches one client by giving it
 an async ``send`` callable and forwards raw JSON messages to ``handle``.
 
 Concurrency: everything here runs on one asyncio loop. Blocking work runs on
-executors: ``_arm`` (one thread, serialises robot commands), ``_io`` (state
-reads), ``_grip`` (gripper commands block for seconds), and the loop's default
-executor for planning. Because planning happens off-loop, a ``stop`` can arrive
+executors: ``_arm`` (one thread, serialises robot commands), ``_io`` (robot
+state reads), ``_grip`` (gripper commands, which block for seconds, and gripper
+state reads, which on hardware block until the gripper's next state packet), and
+the loop's default executor for planning. The state loop never waits for the
+gripper or for the arm to come to rest, so the state stream and the runtime
+monitor keep their rate. Because planning happens off-loop, a ``stop`` can arrive
 while a command is being planned; the epoch is re-checked right before
 dispatch so a stopped command can never start afterwards.
 """
@@ -61,6 +64,18 @@ class _Active:
     line: tuple[np.ndarray, np.ndarray] | None = None  # TCP segment of a linear move
     dispatched: bool = False
     started: float = field(default_factory=time.monotonic)
+    # (code, message) once a stop was issued: the command ends "aborted" with these
+    # when the arm is at rest; until then the state loop neither monitors nor finishes it.
+    stopping: tuple[str, str | None] | None = None
+
+
+_STOP_MESSAGES = {
+    "stopped": "Stopped on request.",
+    "client_disconnected": "Stopped because the controlling client disconnected.",
+}
+_GRIPPER_STATE_PERIOD_S = 0.2
+_LATE_TICK_FACTOR = 3.0      # warn when ticks are this many periods apart
+_LATE_LOG_INTERVAL_S = 5.0
 
 
 class Driver:
@@ -80,6 +95,8 @@ class Driver:
         self._gripper_state = None
         self._in_error = False
         self._seq = 0
+        self._tasks: set[asyncio.Task] = set()
+        self.max_tick_gap = 0.0  # [s] largest interval between state ticks, for diagnostics
 
     # --- client attachment -----------------------------------------------------
 
@@ -205,8 +222,7 @@ class Driver:
                 raise
             # The jog was already accepted: end it with a single final status.
             self.epoch += 1
-            await self._finish("aborted", r.code, r.message)
-            await self._stop_arm()
+            await self._halt(self._active, r.code, r.message)
             return
         self._check_epoch(request.epoch)
         if not refresh:
@@ -262,7 +278,10 @@ class Driver:
 
     async def _begin(self, active: _Active, **result_fields) -> None:
         if self._active is not None:
-            await self._finish("preempted")
+            if self._active.stopping is not None:
+                await self._finish("aborted", *self._active.stopping)
+            else:
+                await self._finish("preempted")
         self._active = active
         await self._result(active.id, "accepted", **result_fields)
 
@@ -279,34 +298,79 @@ class Driver:
     async def _stop_arm(self) -> None:
         await self._run(self._arm_pool, self.backend.stop)
 
+    async def _halt(self, active: _Active | None, code: str, message: str | None) -> None:
+        """Bring the arm to rest, then end ``active`` (if still current) as aborted.
+
+        The final result is sent only once the arm is at rest, so a client can rely
+        on it; the epoch must already have been incremented by the caller.
+        """
+        if active is not None and active.stopping is None:
+            active.stopping = (code, message)
+        await self._stop_arm()
+        if active is not None and self._active is active:
+            await self._finish("aborted", *active.stopping)
+
     async def _stop(self, code: str) -> None:
         self.epoch += 1
         if self._gripper_command is not None:
             self._gripper_stopped = True
             await self._run(self._io_pool, self.backend.gripper_stop)
-        await self._finish("aborted", code)
-        await self._stop_arm()
+        await self._halt(self._active, code, _STOP_MESSAGES.get(code))
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     # --- state loop ---------------------------------------------------------------
 
     async def run_state_loop(self) -> None:
+        """Ticks on a fixed schedule (no drift); a late tick is not followed by a burst."""
         period = 1.0 / self.cfg.server.state_rate_hz
-        tick = 0
-        while True:
-            started = time.monotonic()
-            try:
-                await self._tick(tick)
-            except Exception:
-                log.exception("State loop iteration failed")
-            tick += 1
-            await asyncio.sleep(max(0.0, period - (time.monotonic() - started)))
+        if self.backend.gripper is not None:
+            self._spawn(self._gripper_state_loop())
+        next_tick = time.monotonic()
+        last_start: float | None = None
+        late, late_max, late_logged = 0, 0.0, 0.0
+        try:
+            while True:
+                start = time.monotonic()
+                if last_start is not None:
+                    gap = start - last_start
+                    self.max_tick_gap = max(self.max_tick_gap, gap)
+                    if gap > _LATE_TICK_FACTOR * period:
+                        late, late_max = late + 1, max(late_max, gap)
+                    if late and start - late_logged > _LATE_LOG_INTERVAL_S:
+                        log.warning("State loop late %d time(s); longest gap %.0f ms (period %.0f ms)",
+                                    late, late_max * 1000, period * 1000)
+                        late, late_max, late_logged = 0, 0.0, start
+                last_start = start
+                try:
+                    await self._tick()
+                except Exception:
+                    log.exception("State loop iteration failed")
+                next_tick = max(next_tick + period, time.monotonic())
+                await asyncio.sleep(next_tick - time.monotonic())
+        finally:
+            for task in list(self._tasks):
+                task.cancel()
 
-    async def _tick(self, tick: int) -> None:
-        snap = await self._run(self._io_pool, self.backend.read)
-        status = await self._run(self._io_pool, self.backend.poll)
+    async def _gripper_state_loop(self) -> None:
+        """Gripper state at 5 Hz, off the state loop (reads block on hardware)."""
+        while True:
+            if self._gripper_command is None:
+                try:
+                    self._gripper_state = await self._run(self._grip_pool, self.backend.gripper_state)
+                except Exception:
+                    log.exception("Gripper state read failed")
+            await asyncio.sleep(_GRIPPER_STATE_PERIOD_S)
+
+    def _read_and_poll(self):
+        return self.backend.read(), self.backend.poll()
+
+    async def _tick(self) -> None:
+        snap, status = await self._run(self._io_pool, self._read_and_poll)
         self._snapshot = snap
-        if tick % 10 == 0 and self.backend.gripper is not None and self._gripper_command is None:
-            self._gripper_state = await self._run(self._io_pool, self.backend.gripper_state)
 
         if snap.has_errors and not self._in_error:
             self._in_error = True
@@ -322,7 +386,7 @@ class Driver:
             self._in_error = False
 
         active = self._active
-        if active is not None and active.dispatched:
+        if active is not None and active.dispatched and active.stopping is None:
             violation, code = self.validator.monitor(snap.q, snap.dq), None
             if violation:
                 code = "joint_limits" if violation.startswith("joint") else "workspace"
@@ -334,8 +398,8 @@ class Driver:
             if violation:
                 log.warning("Runtime monitor stop: %s", violation)
                 self.epoch += 1
-                await self._finish("aborted", code, violation)
-                await self._stop_arm()
+                active.stopping = (code, f"Stopped: {violation}.")
+                self._spawn(self._halt(active, *active.stopping))  # don't block the state loop
             elif not status.running and self._active is active:
                 if status.error:
                     await self._finish("aborted", "robot_error", status.error)
