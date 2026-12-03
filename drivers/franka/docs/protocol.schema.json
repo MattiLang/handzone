@@ -131,7 +131,7 @@
       },
       "JointPathTarget": {
         "additionalProperties": false,
-        "description": "Joint-space waypoints, passed through without stopping (e.g. a Grasshopper program).",
+        "description": "Joint-space waypoints in one motion (e.g. a Grasshopper program); it slows down at each waypoint.",
         "properties": {
           "kind": {
             "const": "joint_path",
