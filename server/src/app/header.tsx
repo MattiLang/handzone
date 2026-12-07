@@ -62,9 +62,16 @@ export const Header = async () => {
                         Log out
                     </a>
                 ) : (
-                    <a href="/api/auth/oauth" className="rounded border bg-white p-2 hover:bg-200">
-                        Log in with {env.OAUTH.name ?? "SSO"}
-                    </a>
+                    <>
+                        {env.DEV_LOGIN && (
+                            <a href="/api/auth/dev" className="rounded border bg-white p-2 hover:bg-200">
+                                Development login
+                            </a>
+                        )}
+                        <a href="/api/auth/oauth" className="rounded border bg-white p-2 hover:bg-200">
+                            Log in with {env.OAUTH.name ?? "SSO"}
+                        </a>
+                    </>
                 )}
             </div>
         </header>

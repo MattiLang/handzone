@@ -23,6 +23,7 @@ import { initNamespace } from './namespace'
 import { robots } from '@/server/robot'
 import { docker } from '@/server/docker'
 import { verifyPin } from '@/server/db/pin'
+import { currentDevLoginBlocker, isDevUser } from '@/server/db/dev-login'
 import { generateAccessToken } from '@/server/db/jwt'
 import { socketLogger as logger } from '../logger'
 import { prisma } from '@/server/db'
@@ -66,6 +67,8 @@ export const init = () => {
 		// check if the pin is valid
 		verifyPin(otp, signature).then(user => {
 			if (!user) return next(new Error('Pin not claimed'))
+			const devBlocker = isDevUser(user.id) ? currentDevLoginBlocker() : null
+			if (devBlocker) return next(new Error(`Development login refused: ${devBlocker}`))
 
 			// attach the user to the socket
 			socket.data.user = user
