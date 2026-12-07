@@ -31,6 +31,7 @@ using Schema.Socket.Interfaces;
 using Schema.Socket.Internals;
 using Schema.Socket.Motion;
 using Schema.Socket.Realtime;
+using Schema.Socket.Robot;
 using Schema.Socket.Unity;
 using SocketIO.Serializer.NewtonsoftJson;
 using SocketIOClient;
@@ -56,6 +57,15 @@ public class SessionClient : MonoBehaviour
     private UnityPendantOut _pendantData;
     private bool _acceptRealtimeInput = true;
 
+    // robot:* (robot-agnostic) state. robot:state arrives ~25 Hz on a socket thread;
+    // only the newest one is kept and handed to the main thread in Update.
+    private readonly object _robotStateLock = new();
+    private RobotStateOut _pendingRobotState;
+    private int _robotStateCount;
+
+    [Tooltip("Log robot:description and every 250th robot:state (~10 s) to the console.")]
+    public bool logRobotEvents = true;
+
     public MemoryStream vncStream { get; private set; }
     public string ClientId => _client?.Id;
     public string PendantOwner => _pendantData?.Owner;
@@ -74,6 +84,18 @@ public class SessionClient : MonoBehaviour
     public event Action<bool> OnGHRun;
     public event Action OnConnected;
     public event Action OnDisconnected;
+
+    /// <summary>Raised on the main thread when the robot describes itself (on joining and on reconnect).</summary>
+    public event Action<RobotDescriptionOut> OnRobotDescription;
+    /// <summary>Raised on the main thread with the newest robot:state, at most once per frame.</summary>
+    public event Action<RobotStateOut> OnRobotState;
+    /// <summary>Raised on the main thread with the final result of a robot:* command.</summary>
+    public event Action<RobotResultOut> OnRobotResult;
+
+    /// <summary>Last robot:description received; null until the robot has described itself.</summary>
+    public RobotDescriptionOut RobotDescription { get; private set; }
+    /// <summary>Last robot:state delivered to the main thread.</summary>
+    public RobotStateOut RobotState { get; private set; }
 
     public static SessionClient Instance { get; private set; }
 
@@ -103,7 +125,10 @@ public class SessionClient : MonoBehaviour
         {
             PreserveReferencesHandling = PreserveReferencesHandling.None,
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-            MetadataPropertyHandling = MetadataPropertyHandling.Ignore
+            MetadataPropertyHandling = MetadataPropertyHandling.Ignore,
+            // The generated robot:* schema needs its enum converters, e.g. "joint_path" <-> JointPath;
+            // without them enums would be sent as numbers.
+            Converters = Schema.Socket.Robot.Converter.Settings.Converters
         });
 
         if (Instance == null)
@@ -149,6 +174,19 @@ public class SessionClient : MonoBehaviour
             if (data == null) return;
 
             OnRealtimeData?.Invoke(data);
+        }
+
+        RobotStateOut robotState;
+        lock (_robotStateLock)
+        {
+            robotState = _pendingRobotState;
+            _pendingRobotState = null;
+        }
+
+        if (robotState != null)
+        {
+            RobotState = robotState;
+            OnRobotState?.Invoke(robotState);
         }
     }
 
@@ -278,6 +316,46 @@ public class SessionClient : MonoBehaviour
             {
                 _pendantData = response.GetValue<UnityPendantOut>();
                 OnUnityPendant?.Invoke(_pendantData);
+            });
+        });
+
+        // Robot-agnostic events (schema/src/Socket/Robot.ts)
+        _client.On("robot:description", response =>
+        {
+            var description = response.GetValue<RobotDescriptionOut>();
+            if (description == null) return;
+            UnityMainThreadDispatcher.Instance().Enqueue(() =>
+            {
+                RobotDescription = description;
+                if (logRobotEvents)
+                    Debug.Log($"robot:description model={description.Model} kind={description.SessionKind} " +
+                              $"dof={description.Dof} joints=[{string.Join(", ", description.JointNames ?? new List<string>())}] " +
+                              $"capabilities=[{string.Join(", ", description.Capabilities ?? new List<string>())}]");
+                OnRobotDescription?.Invoke(description);
+            });
+        });
+
+        _client.On("robot:state", response =>
+        {
+            var state = response.GetValue<RobotStateOut>();
+            if (state == null) return;
+            lock (_robotStateLock) _pendingRobotState = state;
+
+            var count = System.Threading.Interlocked.Increment(ref _robotStateCount);
+            if (logRobotEvents && (count == 1 || count % 250 == 0))
+                Debug.Log($"robot:state #{count} mode={state.Mode} " +
+                          $"q=[{string.Join(", ", (state.Q ?? new List<double>()).ConvertAll(v => v.ToString("F3")))}]");
+        });
+
+        _client.On("robot:result", response =>
+        {
+            var result = response.GetValue<RobotResultOut>();
+            if (result == null) return;
+            UnityMainThreadDispatcher.Instance().Enqueue(() =>
+            {
+                if (logRobotEvents)
+                    Debug.Log($"robot:result {result.Command} {result.Id}: {result.Status} {result.Code} {result.Message}");
+                OnRobotResult?.Invoke(result);
             });
         });
 
