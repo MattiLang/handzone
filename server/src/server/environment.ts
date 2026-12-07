@@ -46,6 +46,9 @@ const envSchema = {
 
 	/** Comma-separated list of admin emails to auto-elevate on login */
 	ADMIN_EMAILS: z.string().optional().default(''),
+
+	/** Development login without SSO, for simulated robots only (see db/dev-login-policy.ts). Never in production. */
+	DEV_LOGIN: z.boolean().default(false),
 }
 
 // create config schema
@@ -91,6 +94,9 @@ const configSchema = z.object({
 
 // eslint-disable-next-line node/no-process-env
 const envFile = parseEnv(process.env, envSchema)
+if (envFile.DEV_LOGIN && envFile.NODE_ENV === 'production') {
+	throw new Error('DEV_LOGIN must not be enabled in production')
+}
 
 // read the json file from the config path
 const config = configSchema.parse(JSON.parse(readFileSync(envFile.CONFIG_PATH, 'utf-8')))

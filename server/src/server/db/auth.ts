@@ -25,6 +25,7 @@ import { parseCookies, serializeCookie } from 'oslo/cookie'
 import { prisma } from '.'
 import { env } from '../environment'
 import { databaseLogger } from '../logger'
+import { currentDevLoginBlocker, isDevUser } from './dev-login'
 
 // import types
 import type { User } from '@prisma/client'
@@ -120,6 +121,14 @@ export const validateApi = async (req: Request, res: Response) => {
 	}
 
     const result = await lucia.validateSession(sessionId)
+
+	// development logins stop working as soon as a physical robot can be reached
+	if (result.user && isDevUser((result.user as User).id) && currentDevLoginBlocker()) {
+		return {
+			user: null,
+			session: null
+		}
+	}
 
     // auto-elevate admin based on allowlist
     try {

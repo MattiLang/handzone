@@ -25,6 +25,7 @@ import { logout } from './logout'
 import { postPin, putPin } from './pin'
 import { oauth } from './oauth'
 import { oauthCallback } from './oauth-callback'
+import { devLogin } from './dev-login'
 
 // create the auth router
 export const auth = Router()
@@ -38,3 +39,4 @@ auth.post('/pin', postPin)
 auth.put('/pin', putPin)
 auth.get('/oauth', oauth)
 auth.get('/oauth/callback', oauthCallback)
+auth.get('/dev', devLogin)
