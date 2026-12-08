@@ -290,7 +290,7 @@ public class RobotGhostTarget : MonoBehaviour
         }
 
         var state = _session.RobotState;
-        if (_session.RobotDescription.SessionKind == RobotSessionKindEnum.Physical && Time.time > _confirmUntil)
+        if (GhostParts.IsPhysical(_session.RobotDescription) && Time.time > _confirmUntil)
         {
             _confirmUntil = Time.time + ConfirmWindow;
             SetStatus(Status.Ready, $"PHYSICAL robot: press Execute again within {ConfirmWindow:F0} s to move it.");
@@ -321,7 +321,7 @@ public class RobotGhostTarget : MonoBehaviour
         var expectedGoal = _preview.QGoal;
         var moveSpeed = speed;
         Debug.Log($"RobotGhostTarget execute: {target.Kind} from q=[{Join(state.Q, "F4")}] " +
-                  $"to qGoal=[{Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({_session.RobotDescription.SessionKind})");
+                  $"to qGoal=[{Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({GhostParts.SessionLabel(_session.RobotDescription)})");
         _sendingMove = true;
         SetStatus(Status.Moving, "Sending the move...");
         var ack = await _session.MoveRobot(target, moveSpeed);
@@ -484,7 +484,7 @@ public class RobotGhostTarget : MonoBehaviour
 
         GUILayout.BeginArea(new Rect(10, 10, 380, 300), GUI.skin.box);
         var description = _session?.RobotDescription;
-        var kind = description?.SessionKind.ToString() ?? "-";
+        var kind = GhostParts.SessionLabel(description);
         GUILayout.Label($"Ghost target ({motion}, {kind}, speed {speed:P0} = {GhostParts.EffectiveSpeed(description, speed):P0} of the robot's limits)");
         GhostParts.SafetyLines(_session, speed);
         GUILayout.Label($"{CurrentStatus}: {Message}");

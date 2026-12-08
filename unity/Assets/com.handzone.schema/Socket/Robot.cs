@@ -269,6 +269,13 @@ namespace Schema.Socket.Robot
         [JsonProperty("qMin")]
         public List<double> QMin { get; set; }
 
+        /// <summary>
+        /// Simulated, but run under the physical session's settings: show and treat it like a
+        /// physical session. Absent = false
+        /// </summary>
+        [JsonProperty("rehearsal", NullValueHandling = NullValueHandling.Ignore)]
+        public bool? Rehearsal { get; set; }
+
         [JsonProperty("sessionKind")]
         public RobotSessionKindEnum SessionKind { get; set; }
 

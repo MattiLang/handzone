@@ -445,7 +445,7 @@ public class RobotPosePath : MonoBehaviour
         }
 
         var state = _session.RobotState;
-        if (_session.RobotDescription.SessionKind == RobotSessionKindEnum.Physical && Time.time > _confirmUntil)
+        if (GhostParts.IsPhysical(_session.RobotDescription) && Time.time > _confirmUntil)
         {
             _confirmUntil = Time.time + ConfirmWindow;
             SetStatus(Status.Ready, $"PHYSICAL robot: press Execute again within {ConfirmWindow:F0} s to move it.");
@@ -458,7 +458,7 @@ public class RobotPosePath : MonoBehaviour
         var expectedGoal = _preview.QGoal;
         var moveSpeed = speed;
         Debug.Log($"RobotPosePath execute: {_previewTarget.Poses.Count} poses from q=[{GhostParts.Join(state.Q, "F4")}] " +
-                  $"to qGoal=[{GhostParts.Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({_session.RobotDescription.SessionKind})");
+                  $"to qGoal=[{GhostParts.Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({GhostParts.SessionLabel(_session.RobotDescription)})");
         _sendingMove = true;
         SetStatus(Status.Moving, "Sending the move...");
         var ack = await _session.MoveRobot(_previewTarget, moveSpeed);
@@ -597,7 +597,7 @@ public class RobotPosePath : MonoBehaviour
         GUILayout.Label($"{CurrentStatus}: {Message}");
 
         GUILayout.BeginHorizontal();
-        GUI.enabled = _waypoints.Count < MaxWaypoints && CurrentStatus != Status.Moving;
+        GUI.enabled = _waypoints.Count < MaxWaypoints && CurrentStatus != Status.Moving && CurrentStatus != Status.NotOffered;
         if (GUILayout.Button("Add waypoint")) AddWaypoint();
         GUI.enabled = _waypoints.Count > 0 && CurrentStatus != Status.Moving;
         if (GUILayout.Button("Delete last")) DeleteLast();

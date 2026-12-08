@@ -298,7 +298,7 @@ public class GlobalClient : MonoBehaviour
                 {
                     var error = response.GetValue<string>(1);
                     OnSessionJoinFailed?.Invoke(error);
-                    Debug.LogWarning("Could not join real robot session.");
+                    Debug.LogWarning($"Could not join real robot session: {error}");
                 });
             tcs.SetResult(success);
         });

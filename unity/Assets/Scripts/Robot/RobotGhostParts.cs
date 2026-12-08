@@ -183,8 +183,15 @@ public sealed class GhostArm
 /// <summary>Shared pieces for the ghost target and the pose path: handles, materials, lines, formatting.</summary>
 public static class GhostParts
 {
+    /// <summary>A physical robot, or a rehearsal (simulated under the physical settings), which is treated the same.</summary>
     public static bool IsPhysical(RobotDescriptionOut description) =>
-        description != null && description.SessionKind == RobotSessionKindEnum.Physical;
+        description != null && (description.SessionKind == RobotSessionKindEnum.Physical || IsRehearsal(description));
+
+    public static bool IsRehearsal(RobotDescriptionOut description) => description?.Rehearsal == true;
+
+    /// <summary>Session kind for logs: Simulated, Physical or Rehearsal.</summary>
+    public static string SessionLabel(RobotDescriptionOut description) =>
+        description == null ? "-" : IsRehearsal(description) ? "Rehearsal" : description.SessionKind.ToString();
 
     /// <summary>No robot:state for this long counts as a lost connection (state arrives at about 25 Hz).</summary>
     public const float StaleStateSeconds = 0.3f;
@@ -220,6 +227,8 @@ public static class GhostParts
         {
             GUILayout.Label($"PHYSICAL ROBOT: {EffectiveSpeed(description, speed):P0} of the FR3's limits " +
                             $"(speed {speed:P0} × robot maximum {description.MaxDynamicsFactor:P0}).", _warningStyle);
+            if (IsRehearsal(description))
+                GUILayout.Label("REHEARSAL: simulated under the physical settings, no robot moves.", _warningStyle);
             GUILayout.Label("Keep the hand-held stop device in someone's hand. Stop here is a controlled stop, not an emergency stop.");
         }
 
