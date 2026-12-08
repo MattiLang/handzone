@@ -89,7 +89,9 @@ public class RobotGhostTarget : MonoBehaviour
     public event Action<Status, string> OnStatusChanged;
 
     /// <summary>Execute is possible: the shown preview is current and was accepted.</summary>
-    public bool CanExecute => CurrentStatus == Status.Ready && _preview != null && !HandleMovedSince(_previewHandle);
+    public bool CanExecute => CurrentStatus == Status.Ready && _preview != null && !HandleMovedSince(_previewHandle) &&
+                              GhostParts.ExecuteBlocker(_session) == null &&
+                              MaxAbsDifference(_session.RobotState.Q, _previewStartQ) <= SameJointsTolerance;
 
     private const double SameJointsTolerance = 1e-3; // rad
     private const float HandleMoveTolerance = 0.0005f; // m
@@ -160,7 +162,9 @@ public class RobotGhostTarget : MonoBehaviour
         if (!IsOffered(description))
         {
             _ghost.Visible = false;
-            SetStatus(Status.NotOffered, $"This robot does not offer {motion.ToString().ToLower()} targets with preview.");
+            SetStatus(Status.NotOffered, motion == MotionKind.Linear && GhostParts.IsPhysical(description)
+                ? "Straight-line moves are turned off on the physical robot (the path monitor does not cover them). Untick Linear."
+                : $"This robot does not offer {motion.ToString().ToLower()} targets with preview.");
             return;
         }
 
@@ -315,11 +319,12 @@ public class RobotGhostTarget : MonoBehaviour
         }
 
         var expectedGoal = _preview.QGoal;
+        var moveSpeed = speed;
         Debug.Log($"RobotGhostTarget execute: {target.Kind} from q=[{Join(state.Q, "F4")}] " +
-                  $"to qGoal=[{Join(expectedGoal, "F4")}] speed {speed:F2}");
+                  $"to qGoal=[{Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({_session.RobotDescription.SessionKind})");
         _sendingMove = true;
         SetStatus(Status.Moving, "Sending the move...");
-        var ack = await _session.MoveRobot(target, speed);
+        var ack = await _session.MoveRobot(target, moveSpeed);
         _sendingMove = false;
         if (this == null) return;
 
@@ -433,6 +438,7 @@ public class RobotGhostTarget : MonoBehaviour
     {
         var capabilities = description.Capabilities ?? new List<string>();
         if (!capabilities.Contains("preview")) return false;
+        if (motion == MotionKind.Linear && GhostParts.IsPhysical(description)) return false;
         return motion == MotionKind.Linear
             ? capabilities.Contains("move.linear")
             : capabilities.Contains("move.pose") && capabilities.Contains("move.joints");
@@ -476,9 +482,11 @@ public class RobotGhostTarget : MonoBehaviour
     {
         if (!showDebugPanel) return;
 
-        GUILayout.BeginArea(new Rect(10, 10, 380, 240), GUI.skin.box);
-        var kind = _session?.RobotDescription?.SessionKind.ToString() ?? "-";
-        GUILayout.Label($"Ghost target ({motion}, {kind})");
+        GUILayout.BeginArea(new Rect(10, 10, 380, 300), GUI.skin.box);
+        var description = _session?.RobotDescription;
+        var kind = description?.SessionKind.ToString() ?? "-";
+        GUILayout.Label($"Ghost target ({motion}, {kind}, speed {speed:P0} = {GhostParts.EffectiveSpeed(description, speed):P0} of the robot's limits)");
+        GhostParts.SafetyLines(_session, speed);
         GUILayout.Label($"{CurrentStatus}: {Message}");
 
         GUILayout.BeginHorizontal();

@@ -88,7 +88,7 @@ public class RobotPosePath : MonoBehaviour
 
     /// <summary>Execute is possible: the shown plan is current, accepted and starts where the arm is.</summary>
     public bool CanExecute => CurrentStatus == Status.Ready && _preview != null && !PathChangedSincePreview() &&
-                              _session?.RobotState?.Q != null &&
+                              GhostParts.ExecuteBlocker(_session) == null &&
                               GhostParts.MaxAbsDifference(_session.RobotState.Q, _previewStartQ) <= SameJointsTolerance;
 
     private const double SameJointsTolerance = 1e-3; // rad
@@ -186,7 +186,9 @@ public class RobotPosePath : MonoBehaviour
         if (!IsOffered(description))
         {
             HidePlan();
-            SetStatus(Status.NotOffered, "This robot does not offer pose paths with preview.");
+            SetStatus(Status.NotOffered, GhostParts.IsPhysical(description)
+                ? "Pose paths are turned off on the physical robot for now (the path monitor does not cover straight segments)."
+                : "This robot does not offer pose paths with preview.");
             return;
         }
 
@@ -339,6 +341,7 @@ public class RobotPosePath : MonoBehaviour
         {
             var index = RefusedWaypoint(result.Message);
             Debug.Log($"RobotPosePath preview refused ({result.Code}): {poses.Count} poses, waypoint {index + 1}, from q=[{GhostParts.Join(startQ, "F4")}]\n" +
+                      $"  driver: {result.Message}\n" +
                       string.Join("\n", target.Poses.Select((p, i) =>
                           $"  {i + 1}: position=[{GhostParts.Join(p.Position, "F4")}] orientation=[{GhostParts.Join(p.Orientation, "F4")}] linear={p.Linear == true}")));
             Refuse(Describe(result), index);
@@ -453,11 +456,12 @@ public class RobotPosePath : MonoBehaviour
 
         // The same pose_path from the same start gives the same joints as the preview (checked by CanExecute).
         var expectedGoal = _preview.QGoal;
+        var moveSpeed = speed;
         Debug.Log($"RobotPosePath execute: {_previewTarget.Poses.Count} poses from q=[{GhostParts.Join(state.Q, "F4")}] " +
-                  $"to qGoal=[{GhostParts.Join(expectedGoal, "F4")}] speed {speed:F2}");
+                  $"to qGoal=[{GhostParts.Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({_session.RobotDescription.SessionKind})");
         _sendingMove = true;
         SetStatus(Status.Moving, "Sending the move...");
-        var ack = await _session.MoveRobot(_previewTarget, speed);
+        var ack = await _session.MoveRobot(_previewTarget, moveSpeed);
         _sendingMove = false;
         if (this == null) return;
 
@@ -528,7 +532,8 @@ public class RobotPosePath : MonoBehaviour
     private static bool IsOffered(RobotDescriptionOut description)
     {
         var capabilities = description.Capabilities ?? new List<string>();
-        return capabilities.Contains("preview") && capabilities.Contains("move.pose_path");
+        // Not on a physical robot yet: the driver's path-deviation monitor does not cover linear segments.
+        return capabilities.Contains("preview") && capabilities.Contains("move.pose_path") && !GhostParts.IsPhysical(description);
     }
 
     private List<Pose> CurrentPoses() =>
@@ -549,7 +554,7 @@ public class RobotPosePath : MonoBehaviour
         return false;
     }
 
-    private static readonly Regex PosePrefix = new(@"^Pose (\d+):");
+    private static readonly Regex PosePrefix = new(@"^Pose (\d+):\s*");
 
     /// <summary>The driver names a refused pose as "Pose N: ..." (1-based); -1 when it names none.</summary>
     private static int RefusedWaypoint(string message)
@@ -563,6 +568,9 @@ public class RobotPosePath : MonoBehaviour
     {
         var detail = !string.IsNullOrEmpty(result.Message) ? result.Message
             : string.IsNullOrEmpty(result.Code) ? result.Status.ToString() : result.Code;
+        // Refuse names the waypoint already ("Waypoint N: "); the driver's "Pose N: " would repeat it.
+        // The log keeps the driver's full message.
+        if (RefusedWaypoint(detail) >= 0) detail = PosePrefix.Replace(detail, "", 1);
         return result.Code == "unreachable"
             ? $"Out of reach with this gripper orientation: move the waypoint closer to the robot or lower.\n{detail}"
             : detail;
@@ -583,8 +591,9 @@ public class RobotPosePath : MonoBehaviour
     {
         if (!showDebugPanel) return;
 
-        GUILayout.BeginArea(new Rect(10, 260, 380, 330), GUI.skin.box);
-        GUILayout.Label($"Pose path ({_waypoints.Count} waypoints)");
+        GUILayout.BeginArea(new Rect(10, 320, 380, 380), GUI.skin.box);
+        GUILayout.Label($"Pose path ({_waypoints.Count} waypoints, speed {speed:P0} = {GhostParts.EffectiveSpeed(_session?.RobotDescription, speed):P0} of the robot's limits)");
+        GhostParts.SafetyLines(_session, speed);
         GUILayout.Label($"{CurrentStatus}: {Message}");
 
         GUILayout.BeginHorizontal();

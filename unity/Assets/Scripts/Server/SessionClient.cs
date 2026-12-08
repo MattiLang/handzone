@@ -98,6 +98,9 @@ public class SessionClient : MonoBehaviour
     /// <summary>Last robot:state delivered to the main thread.</summary>
     public RobotStateOut RobotState { get; private set; }
 
+    /// <summary>When the last robot:state was applied (Time.unscaledTime), to notice a stalled connection.</summary>
+    public float RobotStateTime { get; private set; }
+
     public static SessionClient Instance { get; private set; }
 
     private void Awake()
@@ -187,6 +190,7 @@ public class SessionClient : MonoBehaviour
         if (robotState != null)
         {
             RobotState = robotState;
+            RobotStateTime = Time.unscaledTime;
             OnRobotState?.Invoke(robotState);
         }
     }

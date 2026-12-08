@@ -23,6 +23,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Schema.Socket.Robot;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
@@ -182,6 +183,52 @@ public sealed class GhostArm
 /// <summary>Shared pieces for the ghost target and the pose path: handles, materials, lines, formatting.</summary>
 public static class GhostParts
 {
+    public static bool IsPhysical(RobotDescriptionOut description) =>
+        description != null && description.SessionKind == RobotSessionKindEnum.Physical;
+
+    /// <summary>No robot:state for this long counts as a lost connection (state arrives at about 25 Hz).</summary>
+    public const float StaleStateSeconds = 0.3f;
+
+    /// <summary>
+    /// Why the robot or the connection blocks Execute right now; null when it may run. These are
+    /// interface checks, not safety functions: the hand-held stop device in the lab is the primary safety.
+    /// </summary>
+    public static string ExecuteBlocker(SessionClient session)
+    {
+        var state = session?.RobotState;
+        if (state == null) return "Waiting for the robot.";
+        if (Time.unscaledTime - session.RobotStateTime > StaleStateSeconds)
+            return $"Connection lost: no robot state for {Time.unscaledTime - session.RobotStateTime:F1} s.";
+        if (state.Mode == "error")
+            return "Robot error, needs recovery by a teacher" + (string.IsNullOrEmpty(state.Error) ? "." : $": {state.Error}");
+        return null;
+    }
+
+    /// <summary>Fraction of the robot's own limits a move runs at: speed × the session's maxDynamicsFactor.</summary>
+    public static double EffectiveSpeed(RobotDescriptionOut description, float speed) =>
+        speed * (description?.MaxDynamicsFactor ?? 0);
+
+    private static GUIStyle _warningStyle;
+
+    /// <summary>Panel lines shown on every robot panel: PHYSICAL banner, robot mode and error, what blocks Execute.</summary>
+    public static void SafetyLines(SessionClient session, float speed)
+    {
+        _warningStyle ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, normal = { textColor = new Color(1f, 0.35f, 0.3f) } };
+        var state = session?.RobotState;
+        var description = session?.RobotDescription;
+        if (IsPhysical(description))
+        {
+            GUILayout.Label($"PHYSICAL ROBOT: {EffectiveSpeed(description, speed):P0} of the FR3's limits " +
+                            $"(speed {speed:P0} × robot maximum {description.MaxDynamicsFactor:P0}).", _warningStyle);
+            GUILayout.Label("Keep the hand-held stop device in someone's hand. Stop here is a controlled stop, not an emergency stop.");
+        }
+
+        if (state == null) return;
+        GUILayout.Label($"Robot: {state.Mode}" + (string.IsNullOrEmpty(state.Error) ? "" : $", {state.Error}"));
+        var blocker = ExecuteBlocker(session);
+        if (blocker != null) GUILayout.Label(blocker, _warningStyle);
+    }
+
     /// <summary>
     /// A grabbable TCP handle: a sphere with the TCP axes (robot x red, y green, z blue, in Unity
     /// coordinates via <see cref="RobotFrame"/>). Moved in VR by grabbing, or in the Scene view.
