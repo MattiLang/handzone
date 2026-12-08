@@ -77,6 +77,11 @@ _STOP_MESSAGES = {
 _GRIPPER_STATE_PERIOD_S = 0.2
 _LATE_TICK_FACTOR = 3.0      # warn when ticks are this many periods apart
 _LATE_LOG_INTERVAL_S = 5.0
+_ROBOT_LOST_S = 1.0          # robot state unreadable this long: the connection is lost, the driver exits
+
+
+class RobotConnectionLost(RuntimeError):
+    """The robot's state could not be read for _ROBOT_LOST_S (e.g. FCI ended or the controller restarted)."""
 
 
 class Driver:
@@ -338,6 +343,7 @@ class Driver:
         next_tick = time.monotonic()
         last_start: float | None = None
         late, late_max, late_logged = 0, 0.0, 0.0
+        failing_since: float | None = None
         try:
             while True:
                 start = time.monotonic()
@@ -353,8 +359,15 @@ class Driver:
                 last_start = start
                 try:
                     await self._tick()
-                except Exception:
-                    log.exception("State loop iteration failed")
+                    failing_since = None
+                except Exception as e:
+                    if failing_since is None:
+                        failing_since = start
+                        log.exception("State loop iteration failed")
+                    if start - failing_since >= _ROBOT_LOST_S:
+                        # Without state there is no monitoring: don't pretend to be a working driver.
+                        raise RobotConnectionLost(
+                            f"robot state unreadable for {start - failing_since:.1f} s: {e}") from e
                 next_tick = max(next_tick + period, time.monotonic())
                 await asyncio.sleep(next_tick - time.monotonic())
         finally:

@@ -13,7 +13,7 @@ import numpy as np
 from . import config as config_module
 from . import fr3
 from .backend import FrankyBackend
-from .driver import Driver
+from .driver import Driver, RobotConnectionLost
 from .server import run
 from .sim import simulator
 
@@ -64,6 +64,9 @@ def main(argv: list[str] | None = None) -> int:
             asyncio.run(run(Driver(cfg, backend), cfg.server.host, cfg.server.port))
         except KeyboardInterrupt:
             log.info("Shutting down")
+        except RobotConnectionLost as e:
+            log.critical("Lost the robot (%s). Driver stopped; check Desk (errors, FCI), then restart it.", e)
+            return 2
     return 0
 
 

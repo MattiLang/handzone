@@ -83,6 +83,9 @@ uv run python examples/demo.py
    Desk differs from `[end_effector]`.
 4. Note that connecting **is not read-only**: the driver sets collision
    thresholds (`[collision]`) on startup and logs them.
+5. If the robot's state cannot be read for 1 s (FCI deactivated, controller
+   restarted, cable), the driver logs a CRITICAL message and exits with code 2.
+   Check Desk, then start it again.
 
 ### Rehearsal
 
