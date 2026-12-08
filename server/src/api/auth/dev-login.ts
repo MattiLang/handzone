@@ -22,7 +22,7 @@ import { serializeCookie } from 'oslo/cookie'
 import { lucia, logger } from '@/server/db/auth'
 import { prisma } from '@/server/db'
 import { env } from '@/server/environment'
-import { currentDevLoginBlocker, devUserId } from '@/server/db/dev-login'
+import { currentDevLoginBlocker, devUserId, withDevAdmin } from '@/server/db/dev-login'
 
 // import types
 import type { Request, Response } from 'express'
@@ -44,9 +44,9 @@ export const devLogin = async (req: Request, res: Response) => {
 	if (!env.DEV_LOGIN) {
 		return res.status(404).send()
 	}
-	const blocker = currentDevLoginBlocker()
+	const blocker = currentDevLoginBlocker(req.ip)
 	if (blocker) {
-		logger.warn('Development login refused', { reason: blocker })
+		logger.warn('Development login refused', { reason: blocker, address: req.ip })
 		return res.status(403).type('text/plain').send(`Development login refused: ${blocker}`)
 	}
 
@@ -58,7 +58,8 @@ export const devLogin = async (req: Request, res: Response) => {
 	if (!id || name.length > 40) {
 		return res.status(400).type('text/plain').send('Use a name of 1 to 40 characters with letters or digits.')
 	}
-	const admin = req.query.admin === 'on'
+	// with a physical robot connected only the configured names are teachers
+	const admin = withDevAdmin({ id, admin: req.query.admin === 'on' }).admin
 
 	const user = await prisma.user.upsert({
 		where: { id },
@@ -68,7 +69,8 @@ export const devLogin = async (req: Request, res: Response) => {
 	const session = await lucia.createSession(user.id, {})
 	const sessionCookie = lucia.createSessionCookie(session.id)
 	res.appendHeader('Set-Cookie', serializeCookie(sessionCookie.name, sessionCookie.value, sessionCookie.attributes))
-	logger.warn('Development login', { user: user.id, admin, address: req.ip })
+	logger.warn(env.DEV_LOGIN_PHYSICAL ? 'Development login (DEV_LOGIN_PHYSICAL is on)' : 'Development login',
+		{ user: user.id, admin, address: req.ip })
 
 	return res.status(302).redirect('/')
 }

@@ -49,6 +49,16 @@ const envSchema = {
 
 	/** Development login without SSO, for simulated robots only (see db/dev-login-policy.ts). Never in production. */
 	DEV_LOGIN: z.boolean().default(false),
+
+	/**
+	 * Lab override: keep the development login working while a PHYSICAL robot is connected, only from
+	 * DEV_LOGIN_ALLOWED_ADDRESSES. For supervised sessions at the robot until SSO is set up; switch off afterwards.
+	 */
+	DEV_LOGIN_PHYSICAL: z.boolean().default(false),
+	/** Comma-separated client IP addresses that may use the development login with a physical robot */
+	DEV_LOGIN_ALLOWED_ADDRESSES: z.string().default(''),
+	/** Comma-separated development login names (e.g. "matti") that are teachers while a physical robot is connected */
+	DEV_LOGIN_ADMINS: z.string().default(''),
 }
 
 // create config schema
@@ -96,6 +106,9 @@ const configSchema = z.object({
 const envFile = parseEnv(process.env, envSchema)
 if (envFile.DEV_LOGIN && envFile.NODE_ENV === 'production') {
 	throw new Error('DEV_LOGIN must not be enabled in production')
+}
+if (envFile.DEV_LOGIN_PHYSICAL && !envFile.DEV_LOGIN) {
+	throw new Error('DEV_LOGIN_PHYSICAL needs DEV_LOGIN')
 }
 
 // read the json file from the config path

@@ -24,7 +24,7 @@ import { initNamespace } from './namespace'
 import { robots } from '@/server/robot'
 import { docker } from '@/server/docker'
 import { verifyPin } from '@/server/db/pin'
-import { currentDevLoginBlocker, isDevUser } from '@/server/db/dev-login'
+import { currentDevLoginBlocker, isDevUser, withDevAdmin } from '@/server/db/dev-login'
 import { generateAccessToken } from '@/server/db/jwt'
 import { chooseRealSession } from './real-session'
 import { publicRobotInfo, listBookings, BOOKING_LOOKAHEAD_MS } from './robot-info'
@@ -81,11 +81,11 @@ export const init = () => {
 		// check if the pin is valid
 		verifyPin(otp, signature).then(user => {
 			if (!user) return next(new Error('Pin not claimed'))
-			const devBlocker = isDevUser(user.id) ? currentDevLoginBlocker() : null
+			const devBlocker = isDevUser(user.id) ? currentDevLoginBlocker(socket.handshake.address) : null
 			if (devBlocker) return next(new Error(`Development login refused: ${devBlocker}`))
 
 			// attach the user to the socket
-			socket.data.user = user
+			socket.data.user = withDevAdmin(user)
 			return next()
 		}).catch(e => {
 			logger.warn('Could not authenticate user', { error: e })
