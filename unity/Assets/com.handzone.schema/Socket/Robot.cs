@@ -44,6 +44,13 @@ namespace Schema.Socket.Robot
         public List<double> Orientation { get; set; }
 
         /// <summary>
+        /// TCP poses visited in order in one motion (kind pose_path), at most 50; each is solved
+        /// from the previous one
+        /// </summary>
+        [JsonProperty("poses", NullValueHandling = NullValueHandling.Ignore)]
+        public List<RobotPathPoseIn> Poses { get; set; }
+
+        /// <summary>
         /// TCP position [x, y, z] in m (kind pose and linear)
         /// </summary>
         [JsonProperty("position", NullValueHandling = NullValueHandling.Ignore)]
@@ -60,6 +67,36 @@ namespace Schema.Socket.Robot
         /// </summary>
         [JsonProperty("waypoints", NullValueHandling = NullValueHandling.Ignore)]
         public List<List<double>> Waypoints { get; set; }
+    }
+
+    /// <summary>
+    /// One pose of a pose_path
+    /// </summary>
+    public partial class RobotPathPoseIn
+    {
+        /// <summary>
+        /// Joint 3 position [rad]; omitted = nearest to the previous pose. Not with linear.
+        /// </summary>
+        [JsonProperty("elbow", NullValueHandling = NullValueHandling.Ignore)]
+        public double? Elbow { get; set; }
+
+        /// <summary>
+        /// Reach this pose along a straight TCP line from the previous one (default false: any path)
+        /// </summary>
+        [JsonProperty("linear", NullValueHandling = NullValueHandling.Ignore)]
+        public bool? Linear { get; set; }
+
+        /// <summary>
+        /// TCP orientation quaternion [x, y, z, w]
+        /// </summary>
+        [JsonProperty("orientation")]
+        public List<double> Orientation { get; set; }
+
+        /// <summary>
+        /// TCP position [x, y, z] in m
+        /// </summary>
+        [JsonProperty("position")]
+        public List<double> Position { get; set; }
     }
 
     /// <summary>
@@ -156,6 +193,13 @@ namespace Schema.Socket.Robot
         public string Message { get; set; }
 
         /// <summary>
+        /// Preview of a pose_path: the joint configuration at each pose [rad] (also contained in
+        /// waypoints)
+        /// </summary>
+        [JsonProperty("poseQ", NullValueHandling = NullValueHandling.Ignore)]
+        public List<List<double>> PoseQ { get; set; }
+
+        /// <summary>
         /// Final joint configuration of a move or preview [rad]
         /// </summary>
         [JsonProperty("qGoal", NullValueHandling = NullValueHandling.Ignore)]
@@ -180,8 +224,8 @@ namespace Schema.Socket.Robot
         public string BaseFrame { get; set; }
 
         /// <summary>
-        /// move.joints, move.joint_path, move.pose, move.linear, preview, jog.joint, jog.cartesian,
-        /// elbow, recover, gripper
+        /// move.joints, move.joint_path, move.pose, move.linear, move.pose_path, preview, jog.joint,
+        /// jog.cartesian, elbow, recover, gripper
         /// </summary>
         [JsonProperty("capabilities")]
         public List<string> Capabilities { get; set; }
@@ -291,9 +335,10 @@ namespace Schema.Socket.Robot
 
     /// <summary>
     /// joints: q. joint_path: waypoints. pose: position + orientation, any path. linear:
-    /// position + orientation, straight TCP line.
+    /// position + orientation, straight TCP line. pose_path: poses, visited in order (capability
+    /// move.pose_path).
     /// </summary>
-    public enum RobotTargetKindEnum { JointPath, Joints, Linear, Pose };
+    public enum RobotTargetKindEnum { JointPath, Joints, Linear, Pose, PosePath };
 
     /// <summary>
     /// joint: joint velocities. cartesian: TCP twist in the base frame
@@ -345,6 +390,8 @@ namespace Schema.Socket.Robot
                     return RobotTargetKindEnum.Linear;
                 case "pose":
                     return RobotTargetKindEnum.Pose;
+                case "pose_path":
+                    return RobotTargetKindEnum.PosePath;
             }
             throw new Exception("Cannot unmarshal type RobotTargetKindEnum");
         }
@@ -370,6 +417,9 @@ namespace Schema.Socket.Robot
                     return;
                 case RobotTargetKindEnum.Pose:
                     serializer.Serialize(writer, "pose");
+                    return;
+                case RobotTargetKindEnum.PosePath:
+                    serializer.Serialize(writer, "pose_path");
                     return;
             }
             throw new Exception("Cannot marshal type RobotTargetKindEnum");

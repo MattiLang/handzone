@@ -24,8 +24,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Schema.Socket.Robot;
 using UnityEngine;
-using UnityEngine.Rendering;
-using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 #endregion
 
@@ -99,12 +97,7 @@ public class RobotGhostTarget : MonoBehaviour
     private const float ConfirmWindow = 5f; // s
 
     private SessionClient _session;
-    private GameObject _ghostRoot;
-    private List<UrdfJoint> _ghostArm = new();
-    private readonly List<UrdfJoint> _ghostFingers = new();
-    private readonly Dictionary<string, UrdfJoint> _ghostJointsByName = new();
-    private Transform _ghostTcp;
-    private Renderer[] _ghostRenderers = Array.Empty<Renderer>();
+    private GhostArm _ghost;
     private LineRenderer _path;
     private bool _handlePlaced;
 
@@ -134,7 +127,8 @@ public class RobotGhostTarget : MonoBehaviour
         }
 
         BuildGhost();
-        if (handle == null) handle = CreateHandle();
+        if (handle == null)
+            handle = GhostParts.CreateHandle(twin.transform.parent, "GhostTargetHandle", 0.03f, new Color(1f, 0.85f, 0.2f, 0.8f));
         handle.gameObject.SetActive(false);
         _handleRenderers = handle.GetComponentsInChildren<Renderer>(true);
         _handleMaterials = _handleRenderers.Select(r => r.sharedMaterials).ToArray();
@@ -146,6 +140,7 @@ public class RobotGhostTarget : MonoBehaviour
 
     private void OnDestroy()
     {
+        _ghost?.Destroy();
         if (_session == null) return;
         _session.OnRobotDescription -= HandleDescription;
         _session.OnRobotResult -= HandleResult;
@@ -157,20 +152,20 @@ public class RobotGhostTarget : MonoBehaviour
         var state = _session.RobotState;
         if (description == null || state?.Q == null)
         {
-            SetGhostVisible(false);
+            _ghost.Visible = false;
             SetStatus(Status.WaitingForRobot, "Waiting for the robot.");
             return;
         }
 
         if (!IsOffered(description))
         {
-            SetGhostVisible(false);
+            _ghost.Visible = false;
             SetStatus(Status.NotOffered, $"This robot does not offer {motion.ToString().ToLower()} targets with preview.");
             return;
         }
 
         if (!_handlePlaced) ResetTarget();
-        SetFingers(state.GripperWidth);
+        _ghost.SetFingers(state.GripperWidth);
 
         // While a move runs the preview would be planned from a moving start; wait for the result.
         if (_activeMoveId != null || _sendingMove) return;
@@ -235,22 +230,12 @@ public class RobotGhostTarget : MonoBehaviour
     /// <summary>"Ready", with a warning when one joint has to turn far to reach the goal.</summary>
     private static string ReadyMessage(List<double> startQ, List<double> qGoal)
     {
-        var joint = -1;
-        var swing = 0.0;
-        for (var i = 0; i < Math.Min(startQ.Count, qGoal.Count); i++)
-        {
-            var d = Math.Abs(qGoal[i] - startQ[i]);
-            if (d > swing) { swing = d; joint = i; }
-        }
-
+        var (joint, swing) = GhostParts.LargestSwing(startQ, qGoal);
         return swing > LargeSwing
             ? $"Ready, but joint {joint + 1} turns {swing * Mathf.Rad2Deg:F0}°: check the path before executing. " +
               "Turning the target less avoids it."
             : "Ready to execute.";
     }
-
-    private static string Join(IEnumerable<double> values, string format) =>
-        values == null ? "" : string.Join(", ", values.Select(v => v.ToString(format, System.Globalization.CultureInfo.InvariantCulture)));
 
     /// <summary>A refused target has no configuration to show: hide the ghost arm and turn the handle red.</summary>
     private void Refuse(string message, Pose handlePose, List<double> startQ)
@@ -258,7 +243,7 @@ public class RobotGhostTarget : MonoBehaviour
         _preview = null;
         _previewHandle = handlePose;
         _previewStartQ = startQ;
-        SetGhostVisible(false);
+        _ghost.Visible = false;
         SetHandleRefused(true);
         SetStatus(Status.Refused, message);
     }
@@ -279,14 +264,12 @@ public class RobotGhostTarget : MonoBehaviour
 
     private RobotTargetIn BuildTarget(Pose handlePose)
     {
-        var baseLink = twin.baseLink;
-        var localPosition = baseLink.InverseTransformPoint(handlePose.position);
-        var localRotation = Quaternion.Inverse(baseLink.rotation) * handlePose.rotation;
+        var (position, orientation) = GhostParts.ToRobot(twin.baseLink, handlePose);
         return new RobotTargetIn
         {
             Kind = motion == MotionKind.Linear ? RobotTargetKindEnum.Linear : RobotTargetKindEnum.Pose,
-            Position = new List<double>(RobotFrame.PositionToRobot(localPosition)),
-            Orientation = new List<double>(RobotFrame.RotationToRobot(localRotation))
+            Position = position,
+            Orientation = orientation
         };
     }
 
@@ -409,55 +392,11 @@ public class RobotGhostTarget : MonoBehaviour
 
     private void BuildGhost()
     {
-        // Instantiate under an inactive holder so no component on the copy wakes up before it is stripped.
-        _ghostRoot = new GameObject("RobotGhost");
-        _ghostRoot.SetActive(false);
-        _ghostRoot.transform.SetParent(twin.transform.parent, false);
-        _ghostRoot.transform.SetLocalPositionAndRotation(twin.transform.localPosition, twin.transform.localRotation);
-        _ghostRoot.transform.localScale = twin.transform.localScale;
-
-        var model = Instantiate(ghostModel != null ? ghostModel : twin.gameObject, _ghostRoot.transform, false);
-        model.name = "Model";
-        model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
-        model.transform.localScale = Vector3.one;
-
-        // A copy of the twin also copies the table and this component; keep only the arm.
-        foreach (var c in model.GetComponentsInChildren<RobotGhostTarget>(true))
-            if (c.gameObject == model) DestroyImmediate(c);
-            else DestroyImmediate(c.gameObject);
-        foreach (var c in model.GetComponentsInChildren<LabTable>(true))
-            if (c.gameObject == model) DestroyImmediate(c);
-            else DestroyImmediate(c.gameObject);
-        foreach (var c in model.GetComponentsInChildren<RobotTwin>(true)) DestroyImmediate(c);
-        foreach (var c in model.GetComponentsInChildren<Collider>(true)) DestroyImmediate(c);
-
-        foreach (var joint in model.GetComponentsInChildren<UrdfJoint>(true))
-        {
-            joint.Apply();
-            if (!string.IsNullOrEmpty(joint.jointName)) _ghostJointsByName[joint.jointName] = joint;
-            if (joint.type == UrdfJointType.Prismatic && joint.jointName.Contains("finger")) _ghostFingers.Add(joint);
-        }
-
-        _ghostArm = model.GetComponentsInChildren<UrdfJoint>(true)
-            .Where(j => j.IsMovable && !_ghostFingers.Contains(j)).ToList();
-        _ghostTcp = model.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == twin.tcp.name);
-        _ghostRenderers = model.GetComponentsInChildren<Renderer>(true);
-        foreach (var r in _ghostRenderers) r.shadowCastingMode = ShadowCastingMode.Off;
-
-        if (ghostMaterial == null) ghostMaterial = TransparentMaterial(ghostColour);
-        if (refusedMaterial == null) refusedMaterial = TransparentMaterial(refusedColour);
-        ApplyGhostMaterial(false);
-
-        var pathObject = new GameObject("PlannedPath");
-        pathObject.transform.SetParent(_ghostRoot.transform, false);
-        _path = pathObject.AddComponent<LineRenderer>();
-        _path.useWorldSpace = true;
-        _path.widthMultiplier = 0.004f;
-        _path.sharedMaterial = TransparentMaterial(new Color(ghostColour.r, ghostColour.g, ghostColour.b, 0.9f));
-        _path.shadowCastingMode = ShadowCastingMode.Off;
-        _path.positionCount = 0;
-
-        _ghostRoot.SetActive(false);
+        if (ghostMaterial == null) ghostMaterial = GhostParts.TransparentMaterial(ghostColour);
+        if (refusedMaterial == null) refusedMaterial = GhostParts.TransparentMaterial(refusedColour);
+        _ghost = GhostArm.Build(twin, ghostModel, "RobotGhost", ghostMaterial);
+        _path = GhostParts.CreateLine(_ghost.Root.transform, "PlannedPath",
+            new Color(ghostColour.r, ghostColour.g, ghostColour.b, 0.9f), 0.004f);
     }
 
     private void HandleDescription(RobotDescriptionOut description)
@@ -466,124 +405,26 @@ public class RobotGhostTarget : MonoBehaviour
         _previewStartQ = null;
         _forcePreview = true;
         Debug.Log($"RobotGhostTarget: operating range qMin=[{Join(description.QMin, "F3")}] qMax=[{Join(description.QMax, "F3")}]");
-        if (description.JointNames == null) return;
-        var mapped = new List<UrdfJoint>();
-        foreach (var name in description.JointNames)
-        {
-            if (!_ghostJointsByName.TryGetValue(name, out var joint)) return; // keep the model's joint order
-            mapped.Add(joint);
-        }
-
-        _ghostArm = mapped;
+        _ghost.MapJoints(description.JointNames);
     }
 
     private void ShowPlan(List<double> startQ, RobotResultOut result)
     {
-        SetGhostVisible(true);
-        ApplyGhostMaterial(false);
+        _ghost.Visible = true;
+        _ghost.SetMaterial(ghostMaterial);
 
-        if (drawPath && _ghostTcp != null && result.Waypoints is { Count: > 0 })
-        {
-            // Joint-space interpolation between consecutive configurations is how the arm moves.
-            var points = new List<Vector3>();
-            var previous = startQ;
-            var steps = Mathf.Clamp(400 / result.Waypoints.Count, 1, 16);
-            foreach (var waypoint in result.Waypoints)
-            {
-                for (var s = 1; s <= steps; s++)
-                {
-                    SetGhostJoints(previous, waypoint, (double)s / steps);
-                    points.Add(_ghostTcp.position);
-                }
+        // Joint-space interpolation between consecutive configurations is how the arm moves.
+        var points = drawPath ? _ghost.TcpPath(startQ, result.Waypoints) : new List<Vector3>();
+        _path.positionCount = points.Count;
+        _path.SetPositions(points.ToArray());
 
-                previous = waypoint;
-            }
-
-            _path.positionCount = points.Count;
-            _path.SetPositions(points.ToArray());
-        }
-        else if (_path != null)
-        {
-            _path.positionCount = 0;
-        }
-
-        SetGhostJoints(result.QGoal, result.QGoal, 1);
+        _ghost.SetJoints(result.QGoal);
 
         // The planned arm must put its TCP on the target that was sent (checks the model, the
         // joint mapping and RobotFrame end to end, like the twin's TCP check).
-        if (_ghostTcp != null)
-            Debug.Log($"RobotGhostTarget preview ok: ghost TCP vs target {Vector3.Distance(_ghostTcp.position, _previewHandle.position) * 1000:F2} mm, " +
-                      $"{Quaternion.Angle(_ghostTcp.rotation, _previewHandle.rotation):F2} deg");
-    }
-
-    private void SetGhostJoints(List<double> from, List<double> to, double t)
-    {
-        var n = Mathf.Min(_ghostArm.Count, Mathf.Min(from.Count, to.Count));
-        for (var i = 0; i < n; i++) _ghostArm[i].SetPosition(from[i] + (to[i] - from[i]) * t);
-    }
-
-    private void SetFingers(double? gripperWidth)
-    {
-        if (!gripperWidth.HasValue) return;
-        foreach (var finger in _ghostFingers) finger.SetPosition(gripperWidth.Value / 2);
-    }
-
-    private void SetGhostVisible(bool visible)
-    {
-        if (_ghostRoot != null && _ghostRoot.activeSelf != visible) _ghostRoot.SetActive(visible);
-    }
-
-    private void ApplyGhostMaterial(bool refused)
-    {
-        var material = refused ? refusedMaterial : ghostMaterial;
-        foreach (var r in _ghostRenderers)
-        {
-            var materials = new Material[r.sharedMaterials.Length];
-            for (var i = 0; i < materials.Length; i++) materials[i] = material;
-            r.sharedMaterials = materials;
-        }
-    }
-
-    // ---------------------------------------------------------------- target handle
-
-    private Transform CreateHandle()
-    {
-        var root = new GameObject("GhostTargetHandle");
-        root.transform.SetParent(twin.transform.parent, false);
-
-        var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        DestroyImmediate(sphere.GetComponent<Collider>());
-        sphere.transform.SetParent(root.transform, false);
-        sphere.transform.localScale = Vector3.one * 0.03f;
-        sphere.GetComponent<Renderer>().sharedMaterial = TransparentMaterial(new Color(1f, 0.85f, 0.2f, 0.8f));
-
-        // TCP axes: robot x red, y green, z (approach) blue, in Unity coordinates via RobotFrame
-        Axis(root.transform, RobotFrame.ToUnity(1, 0, 0), new Color(0.9f, 0.2f, 0.2f));
-        Axis(root.transform, RobotFrame.ToUnity(0, 1, 0), new Color(0.2f, 0.8f, 0.2f));
-        Axis(root.transform, RobotFrame.ToUnity(0, 0, 1), new Color(0.2f, 0.4f, 1f));
-
-        var grabCollider = root.AddComponent<SphereCollider>();
-        grabCollider.radius = 0.05f;
-        var body = root.AddComponent<Rigidbody>();
-        body.isKinematic = true;
-        body.useGravity = false;
-        var grab = root.AddComponent<XRGrabInteractable>();
-        grab.movementType = XRBaseInteractable.MovementType.Kinematic;
-        grab.throwOnDetach = false;
-        grab.useDynamicAttach = true;
-        return root.transform;
-    }
-
-    private static void Axis(Transform parent, Vector3 direction, Color colour)
-    {
-        const float length = 0.08f;
-        var axis = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        DestroyImmediate(axis.GetComponent<Collider>());
-        axis.transform.SetParent(parent, false);
-        axis.transform.localPosition = direction * (length / 2);
-        axis.transform.localRotation = Quaternion.FromToRotation(Vector3.forward, direction);
-        axis.transform.localScale = new Vector3(0.004f, 0.004f, length);
-        axis.GetComponent<Renderer>().sharedMaterial = TransparentMaterial(colour);
+        if (_ghost.Tcp != null)
+            Debug.Log($"RobotGhostTarget preview ok: ghost TCP vs target {Vector3.Distance(_ghost.Tcp.position, _previewHandle.position) * 1000:F2} mm, " +
+                      $"{Quaternion.Angle(_ghost.Tcp.rotation, _previewHandle.rotation):F2} deg");
     }
 
     // ---------------------------------------------------------------- helpers
@@ -605,13 +446,9 @@ public class RobotGhostTarget : MonoBehaviour
         handle != null && (Vector3.Distance(handle.position, pose.position) > HandleMoveTolerance ||
                            Quaternion.Angle(handle.rotation, pose.rotation) > HandleTurnTolerance);
 
-    private static double MaxAbsDifference(IReadOnlyList<double> a, IReadOnlyList<double> b)
-    {
-        if (a == null || b == null || a.Count != b.Count) return double.PositiveInfinity;
-        double max = 0;
-        for (var i = 0; i < a.Count; i++) max = Math.Max(max, Math.Abs(a[i] - b[i]));
-        return max;
-    }
+    private static double MaxAbsDifference(IReadOnlyList<double> a, IReadOnlyList<double> b) => GhostParts.MaxAbsDifference(a, b);
+
+    private static string Join(IEnumerable<double> values, string format) => GhostParts.Join(values, format);
 
     private static string Describe(RobotResultOut result)
     {
@@ -631,25 +468,6 @@ public class RobotGhostTarget : MonoBehaviour
         Message = message;
         if (status == Status.Refused) Debug.Log($"RobotGhostTarget refused: {message}");
         OnStatusChanged?.Invoke(status, message);
-    }
-
-    private static Material TransparentMaterial(Color colour)
-    {
-        var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        var material = new Material(shader) { hideFlags = HideFlags.DontSave };
-        material.SetFloat("_Surface", 1); // transparent
-        material.SetFloat("_Blend", 0); // alpha
-        material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-        material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-        material.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-        material.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-        material.SetFloat("_ZWrite", 0);
-        material.SetOverrideTag("RenderType", "Transparent");
-        material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        material.renderQueue = (int)RenderQueue.Transparent;
-        material.color = colour;
-        if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", colour);
-        return material;
     }
 
     // ---------------------------------------------------------------- test panel
