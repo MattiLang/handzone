@@ -385,6 +385,70 @@ public class SessionClient : MonoBehaviour
         await _client.ConnectAsync();
     }
 
+    /// <summary>The acknowledgement of a robot:* command: refused (Ok false, Error) or answered (Result).</summary>
+    public readonly struct RobotAck
+    {
+        public readonly bool Ok;
+        /// <summary>Why the server refused the command (not in control, malformed, not connected), for people.</summary>
+        public readonly string Error;
+        public readonly RobotResultOut Result;
+
+        public RobotAck(bool ok, string error, RobotResultOut result)
+        {
+            Ok = ok;
+            Error = error;
+            Result = result;
+        }
+    }
+
+    /// <summary>robot:preview: plans a target from the current joints without moving.</summary>
+    public Task<RobotAck> PreviewRobot(RobotTargetIn target) =>
+        EmitRobotCommand("robot:preview", new RobotPreviewIn { Target = target });
+
+    /// <summary>robot:move: the first result (accepted or rejected); the final one arrives as OnRobotResult.</summary>
+    /// <param name="speed">Fraction (0, 1] of the session's maximum dynamics; null for the server's default</param>
+    public Task<RobotAck> MoveRobot(RobotTargetIn target, double? speed = null) =>
+        EmitRobotCommand("robot:move", new RobotMoveIn { Target = target, Speed = speed });
+
+    /// <summary>robot:stop: a controlled stop, allowed for every participant. Not an emergency stop.</summary>
+    public void StopRobot() => _client?.EmitAsync("robot:stop");
+
+    private const float RobotCommandTimeoutSeconds = 10;
+
+    /// <summary>Sends a robot:* command and completes with its acknowledgement (ok, data).</summary>
+    private Task<RobotAck> EmitRobotCommand(string eventName, object payload)
+    {
+        // Awaiting callers continue on the main thread (Unity's synchronization context).
+        var tcs = new TaskCompletionSource<RobotAck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_client == null || !_client.Connected)
+        {
+            tcs.SetResult(new RobotAck(false, "Not connected to the session.", null));
+            return tcs.Task;
+        }
+
+        _client.EmitAsync(eventName, response =>
+        {
+            RobotAck ack;
+            try
+            {
+                ack = response.GetValue<bool>(0)
+                    ? new RobotAck(true, null, response.GetValue<RobotResultOut>(1))
+                    : new RobotAck(false, response.GetValue<string>(1), null);
+            }
+            catch (Exception e)
+            {
+                ack = new RobotAck(false, $"Could not read the answer to {eventName}: {e.Message}", null);
+            }
+
+            tcs.TrySetResult(ack);
+        }, payload);
+
+        // A lost acknowledgement must not block the caller forever.
+        Task.Delay(TimeSpan.FromSeconds(RobotCommandTimeoutSeconds)).ContinueWith(_ =>
+            tcs.TrySetResult(new RobotAck(false, $"No answer to {eventName} from the server.", null)));
+        return tcs.Task;
+    }
+
     public void TakeControlPermission() => _client.EmitAsync("unity:pendant");
 
     public void SendInverseKinematicsRequest(InternalsGetInverseKinIn data, Action function)
