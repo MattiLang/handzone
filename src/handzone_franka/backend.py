@@ -81,7 +81,7 @@ class FrankyBackend:
                                   default_torque_threshold=torque_threshold,
                                   default_force_threshold=force_threshold)
         # franky defaults to Panda limits, which exceed the FR3 rectangular limits.
-        for limit, fr3_value in ((self.robot.joint_velocity_limit, fr3.DQ_MAX),
+        for limit, fr3_value in ((self.robot.joint_velocity_limit, fr3.DQ_PLAN),
                                  (self.robot.joint_acceleration_limit, fr3.DDQ_MAX),
                                  (self.robot.joint_jerk_limit, fr3.DDDQ_MAX)):
             limit.set(np.minimum(fr3_value, limit.max))

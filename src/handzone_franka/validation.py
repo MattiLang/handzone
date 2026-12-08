@@ -186,7 +186,7 @@ class Validator:
         A joint is allowed to move if, after the command horizon plus braking
         distance, it is inside the range, or if it is moving back towards it.
         """
-        dq = np.clip(dq, -fr3.DQ_MAX * self.factor, fr3.DQ_MAX * self.factor)
+        dq = np.clip(dq, -fr3.DQ_PLAN * self.factor, fr3.DQ_PLAN * self.factor)
         q_pred = q + dq * horizon + np.sign(dq) * self._braking_distance(dq)
         outward = ((q_pred < self.q_min) & (dq < 0)) | ((q_pred > self.q_max) & (dq > 0))
         inward_from_outside = ((q < self.q_min) & (dq > 0)) | ((q > self.q_max) & (dq < 0))
@@ -209,7 +209,7 @@ class Validator:
             twist[3:] *= policy.max_jog_angular_speed / ang
         dq = self.joint_velocity_for_twist(q, twist)
         # Scale the whole twist (keeping its direction) if a joint would exceed its velocity cap.
-        caps = fr3.DQ_MAX * self.factor
+        caps = fr3.DQ_PLAN * self.factor
         scale = min(1.0, float(np.min(caps / np.maximum(np.abs(dq), 1e-12))))
         twist, dq = twist * scale, dq * scale
         limited = self.limit_joint_jog(q, dq, horizon)

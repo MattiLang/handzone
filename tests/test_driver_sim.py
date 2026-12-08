@@ -445,22 +445,24 @@ async def test_state_stream_keeps_its_rate_while_gripper_reads_block(c: Client):
 
 
 @scenario
-async def test_commanded_joint_speed_respects_scaled_limits(c: Client):
-    """Commanded (dq_d) speeds stay within FR3 limits x session factor x speed.
+async def test_joint_speed_stays_under_the_stated_cap(c: Client):
+    """Commanded (dq_d) and measured (dq) speeds stay under FR3 DQ_MAX x session factor x speed.
 
-    The measured dq may briefly exceed them while the controller tracks the
-    trajectory; that is expected and is what the runtime monitor sees.
+    franky executes its plan up to ~6 % fast in franky-sim (randomly, run to run) and the
+    simulated arm overshoots that again while tracking, hence the planning margin.
     """
     backend = _SERVED["driver"].backend
     speed = 0.6
-    factor = _SERVED["driver"].cfg.policy.max_dynamics_factor * speed
-    peaks = np.zeros(7)
+    cap = fr3.DQ_MAX * _SERVED["driver"].cfg.policy.max_dynamics_factor * speed
+    commanded, measured = np.zeros(7), np.zeros(7)
     goal = READY + [0.5, -0.3, 0.4, 0.3, -0.5, 0.4, 0.8]
     cid = await c.send({"type": "move", "target": {"kind": "joints", "q": list(goal)}, "speed": speed})
     while not any(r["status"] in FINAL for r in c.results(cid)):
-        peaks = np.maximum(peaks, np.abs(backend.robot.state.dq_d))
+        s = backend.robot.state
+        commanded = np.maximum(commanded, np.abs(s.dq_d))
+        measured = np.maximum(measured, np.abs(s.dq))
         await asyncio.sleep(0.002)
     assert (await c.final(cid))["status"] == "succeeded"
-    limit = np.array(backend.robot.joint_velocity_limit.get()) * factor
-    assert np.all(peaks <= limit + 1e-3), f"commanded {np.round(peaks, 4)} > limit {np.round(limit, 4)}"
-    assert np.any(peaks > 0.9 * limit)  # the motion actually used its limits
+    assert np.all(commanded <= cap), f"commanded {np.round(commanded / cap, 3)} of the cap"
+    assert np.all(measured <= cap), f"measured {np.round(measured / cap, 3)} of the cap"
+    assert np.any(commanded > 0.8 * cap)  # the motion actually used its limits

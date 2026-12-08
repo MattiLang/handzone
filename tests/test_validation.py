@@ -110,7 +110,7 @@ def test_unreachable_pose_is_rejected(v):
 
 def test_joint_jog_is_clamped_to_the_dynamics_factor(v):
     dq = v.limit_joint_jog(READY, np.full(7, 10.0), horizon=0.2)
-    assert np.allclose(dq, fr3.DQ_MAX * v.factor)
+    assert np.allclose(dq, fr3.DQ_PLAN * v.factor)
 
 
 def test_joint_jog_stops_short_of_the_limit_but_may_leave_it(v):
@@ -138,7 +138,7 @@ def test_cartesian_jog_is_scaled_not_rejected_when_a_joint_is_too_fast(v):
     twist = v.limit_cartesian_jog(READY, np.array([1.0, 0, 0, 0, 0, 0]), 0.2)
     assert twist[0] > 0 and np.allclose(twist[1:], 0, atol=1e-12)
     dq = v.joint_velocity_for_twist(READY, twist)
-    assert np.all(np.abs(dq) <= fr3.DQ_MAX * v.factor + 1e-9)
+    assert np.all(np.abs(dq) <= fr3.DQ_PLAN * v.factor + 1e-9)
 
 
 def test_cartesian_jog_towards_the_table_is_rejected_near_it(v, recorded_poses):
