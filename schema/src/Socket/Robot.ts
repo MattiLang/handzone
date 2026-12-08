@@ -112,6 +112,8 @@ export type RobotDescriptionOut = {
 	/** e.g. franka_research_3, universal_robots_ur */
 	model: string
 	sessionKind: RobotSessionKind
+	/** Simulated, but run under the physical session's settings: show and treat it like a physical session. Absent = false */
+	rehearsal?: boolean
 	dof: number
 	jointNames: string[]
 	baseFrame: string

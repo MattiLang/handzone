@@ -62,7 +62,7 @@ type WireResult = {
 }
 
 type WireDescription = {
-	type: 'description', protocol_version: string, model: string, session_kind: RobotDescription['sessionKind'],
+	type: 'description', protocol_version: string, model: string, session_kind: RobotDescription['sessionKind'], rehearsal?: boolean,
 	dof: number, joint_names: string[], base_frame: string, tcp_frame: string,
 	limits: { q_min: number[], q_max: number[], dq_max: number[] },
 	max_dynamics_factor: number, gripper_max_width?: number | null, capabilities: RobotDescription['capabilities'],
@@ -91,6 +91,7 @@ const toResult = (msg: WireResult): CommandResult => {
 const toDescription = (msg: WireDescription): RobotDescription => ({
 	model: msg.model,
 	sessionKind: msg.session_kind,
+	rehearsal: msg.rehearsal ?? false,
 	dof: msg.dof,
 	jointNames: msg.joint_names,
 	baseFrame: msg.base_frame,

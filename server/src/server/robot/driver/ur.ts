@@ -106,6 +106,7 @@ export class UrDriver extends (EventEmitter as new () => TypedEmitter<DriverEven
 		this.description = {
 			model: 'universal_robots_ur',
 			sessionKind: connection.virtual ? 'simulated' : 'physical',
+			rehearsal: false,
 			dof: DOF,
 			jointNames: JOINT_NAMES,
 			baseFrame: 'base',

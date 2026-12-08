@@ -95,6 +95,7 @@ export const toResultOut = (command: RobotResultOut['command'], id: string, resu
 export const toDescriptionOut = (d: RobotDescription): RobotDescriptionOut => ({
 	model: d.model,
 	sessionKind: d.sessionKind,
+	...(d.rehearsal ? { rehearsal: true } : {}),
 	dof: d.dof,
 	jointNames: d.jointNames,
 	baseFrame: d.baseFrame,
@@ -193,8 +194,9 @@ export const handleRobotEvents = (socket: RobotSocket, robot: RobotConnection, c
 
 	socket.on('robot:recover', guard(socket, control, (ack) => {
 		const callback = ackOf(ack)
-		// clearing an error on a physical robot is a teacher's decision
-		if (driver.description?.sessionKind !== 'simulated' && !socket.data.user.admin) {
+		// clearing an error on a physical robot (or in a rehearsal of one) is a teacher's decision
+		const physical = driver.description?.sessionKind !== 'simulated' || driver.description?.rehearsal
+		if (physical && !socket.data.user.admin) {
 			return callback(false, 'Only a teacher can clear errors on the physical robot.')
 		}
 		follow('recover', driver.recover(), callback)

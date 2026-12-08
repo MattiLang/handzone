@@ -44,6 +44,8 @@ export interface RobotDescription {
 	/** e.g. franka_research_3, universal_robots_ur */
 	model: string
 	sessionKind: 'simulated' | 'physical'
+	/** Simulated, but run under the physical session's settings: treat like a physical session */
+	rehearsal: boolean
 	dof: number
 	jointNames: string[]
 	baseFrame: string

@@ -237,7 +237,7 @@ describe('FR3 session end to end', { skip: !DRIVER_URL && 'set FR3_DRIVER_URL to
 		const frank = await join('frank')
 		const [ok, result] = await frank.request('robot:recover')
 		// the simulator allows anyone; on a physical robot only admins (teachers)
-		if (frank.description!.sessionKind === 'simulated') assert.ok(ok, String(result))
+		if (frank.description!.sessionKind === 'simulated' && !frank.description!.rehearsal) assert.ok(ok, String(result))
 		else assert.deepEqual([ok, result], [false, 'Only a teacher can clear errors on the physical robot.'])
 	})
 })
