@@ -62,6 +62,7 @@ public class SessionClient : MonoBehaviour
     private readonly object _robotStateLock = new();
     private RobotStateOut _pendingRobotState;
     private int _robotStateCount;
+    private readonly System.Diagnostics.Stopwatch _robotStateClock = new();
 
     [Tooltip("Log robot:description and every 250th robot:state (~10 s) to the console.")]
     public bool logRobotEvents = true;
@@ -190,6 +191,22 @@ public class SessionClient : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Forgets the robot's description and state, so nothing from this session carries over
+    /// to the next session or robot. A new robot:description arrives on joining.
+    /// </summary>
+    private void ClearRobotData()
+    {
+        lock (_robotStateLock)
+        {
+            _pendingRobotState = null;
+            RobotDescription = null;
+            RobotState = null;
+            _robotStateCount = 0;
+            _robotStateClock.Reset();
+        }
+    }
+
     public void ClearRealtimeQueue()
     {
         _dataQueue?.Clear();
@@ -223,6 +240,7 @@ public class SessionClient : MonoBehaviour
         _client.OnDisconnected += (sender, s) =>
         {
             Debug.Log("Disconnected from session");
+            ClearRobotData();
             OnDisconnected?.Invoke();
         };
 
@@ -342,9 +360,14 @@ public class SessionClient : MonoBehaviour
             lock (_robotStateLock) _pendingRobotState = state;
 
             var count = System.Threading.Interlocked.Increment(ref _robotStateCount);
+            if (count == 1) _robotStateClock.Restart();
             if (logRobotEvents && (count == 1 || count % 250 == 0))
-                Debug.Log($"robot:state #{count} mode={state.Mode} " +
+            {
+                var seconds = _robotStateClock.Elapsed.TotalSeconds;
+                var rate = count > 1 && seconds > 0 ? $" rate={(count - 1) / seconds:F1} Hz" : "";
+                Debug.Log($"robot:state #{count} mode={state.Mode}{rate} " +
                           $"q=[{string.Join(", ", (state.Q ?? new List<double>()).ConvertAll(v => v.ToString("F3")))}]");
+            }
         });
 
         _client.On("robot:result", response =>
