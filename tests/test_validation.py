@@ -154,3 +154,32 @@ def test_runtime_monitor_flags_only_worsening_violations(v):
     assert "joint 4" in v.monitor(outside, np.array([0, 0, 0, -0.2, 0, 0, 0]))
     assert v.monitor(outside, np.array([0, 0, 0, 0.2, 0, 0, 0])) is None
     assert v.monitor(READY, np.full(7, 0.1)) is None
+
+
+def test_goals_keep_a_slack_inside_the_operating_range(v):
+    # A goal on the edge the runtime monitor enforces would trip it when the arm settles.
+    edge = READY.copy()
+    edge[4] = v.q_min[4]
+    with pytest.raises(Rejected) as e:
+        v.plan_joints(READY, [edge], "joints")
+    assert e.value.code == "joint_limits"
+    edge[4] = v.plan_q_min[4]
+    v.plan_joints(READY, [edge], "joints")
+
+
+def test_ik_goals_stay_inside_the_planning_range(v):
+    # Start with joint 5 parked on its edge, as left by the move that tripped the monitor.
+    start = np.array([-0.545, 1.030, 0.777, -0.899, 2.488, 1.484, -1.997])
+    pose = fr3.pose_matrix([0.804, -0.032, 0.599], [0.119, 0.500, 0.069, 0.855])
+    q = v.solve_pose(pose, start, None)
+    assert np.all(q >= v.plan_q_min - 1e-9) and np.all(q <= v.plan_q_max + 1e-9)
+
+
+def test_robot_just_outside_its_range_can_be_moved_back_in(v):
+    start = READY.copy()
+    start[4] = v.q_min[4] - 0.005  # settled just past the edge
+    assert np.allclose(v.plan_joints(start, [READY], "joints").q_goal, READY)
+    v.solve_pose(fr3.forward(READY, v.tcp), start, None)
+    with pytest.raises(Rejected) as e:  # a straight line keeps the start's elbow: no recovery
+        v.plan_linear(start, fr3.forward(READY, v.tcp))
+    assert e.value.code == "start_outside_joint_limits"

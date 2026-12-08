@@ -21,6 +21,12 @@ from . import fr3
 from .config import Config
 
 _EPS = 1e-6
+# Motions are planned this far inside the operating range, which the runtime monitor
+# enforces: a goal on the edge would trip the monitor when the arm settles past it.
+PLAN_SLACK = 0.01  # rad
+# A joints or pose move may start this far outside the operating range (its goal is
+# inside, so every joint moves back in): recovers a robot that settled just past the edge.
+RECOVERY_TOLERANCE = 0.02  # rad
 
 
 class Rejected(Exception):
@@ -46,8 +52,11 @@ class Plan:
 class Validator:
     def __init__(self, config: Config):
         self.cfg = config
+        # Operating range: enforced at runtime. Planning range: where goals and jogs may go.
         self.q_min = config.q_min
         self.q_max = config.q_max
+        self.plan_q_min = self.q_min + PLAN_SLACK
+        self.plan_q_max = self.q_max - PLAN_SLACK
         self.tcp = config.end_effector.matrix()
         ws = config.workspace
         self._box_min = np.array(ws.box_min)
@@ -78,26 +87,33 @@ class Validator:
             + [f"TCP {a} >= box min" for a in "xyz"] + [f"TCP {a} <= box max" for a in "xyz"]
         return f"{names[i]} violated by {-m[i] * 1000:.0f} mm"
 
-    def _joint_violation_text(self, q: np.ndarray) -> str | None:
+    @staticmethod
+    def _joint_violation_text(q: np.ndarray, q_min: np.ndarray, q_max: np.ndarray) -> str | None:
         parts = []
         for i in range(fr3.DOF):
-            if q[i] < self.q_min[i]:
-                parts.append(f"joint {i + 1} below range by {np.degrees(self.q_min[i] - q[i]):.1f} deg")
-            elif q[i] > self.q_max[i]:
-                parts.append(f"joint {i + 1} above range by {np.degrees(q[i] - self.q_max[i]):.1f} deg")
+            if q[i] < q_min[i]:
+                parts.append(f"joint {i + 1} below range by {np.degrees(q_min[i] - q[i]):.1f} deg")
+            elif q[i] > q_max[i]:
+                parts.append(f"joint {i + 1} above range by {np.degrees(q[i] - q_max[i]):.1f} deg")
         return "; ".join(parts) or None
 
     # --- planned motions ----------------------------------------------------
 
-    def check_start(self, q: np.ndarray) -> None:
-        text = self._joint_violation_text(q)
+    def check_start(self, q: np.ndarray, recovery: bool = False) -> None:
+        """Rejects a start outside the operating range.
+
+        With ``recovery`` (the caller then checks the goal inside the planning range)
+        up to RECOVERY_TOLERANCE outside is accepted.
+        """
+        tolerance = RECOVERY_TOLERANCE if recovery else 0.0
+        text = self._joint_violation_text(q, self.q_min - tolerance, self.q_max + tolerance)
         if text:
             raise Rejected("start_outside_joint_limits",
                            f"Robot is outside its operating range ({text}). "
                            "Jog it back or reposition it in guiding mode.")
 
     def check_joint_goal(self, q: np.ndarray) -> None:
-        text = self._joint_violation_text(q)
+        text = self._joint_violation_text(q, self.plan_q_min, self.plan_q_max)
         if text:
             raise Rejected("joint_limits", f"Target outside the operating range: {text}.")
 
@@ -114,7 +130,7 @@ class Validator:
                 raise Rejected("workspace", f"Motion leaves the allowed workspace: {violation}.")
 
     def plan_joints(self, start: np.ndarray, goals: list[np.ndarray], kind: str) -> Plan:
-        self.check_start(start)
+        self.check_start(start, recovery=True)
         previous = start
         for goal in goals:
             self.check_joint_goal(goal)
@@ -135,7 +151,7 @@ class Validator:
 
     def solve_pose(self, pose: np.ndarray, seed: np.ndarray, elbow: float | None) -> np.ndarray:
         self.check_target_position(pose[:3, 3])
-        result = fr3.inverse(pose, seed, self.q_min, self.q_max, elbow=elbow, tcp=self.tcp)
+        result = fr3.inverse(pose, seed, self.plan_q_min, self.plan_q_max, elbow=elbow, tcp=self.tcp)
         if result.q is None:
             raise Rejected("unreachable",
                            f"No joint configuration reaches this pose within the operating range "
@@ -188,8 +204,9 @@ class Validator:
         """
         dq = np.clip(dq, -fr3.DQ_PLAN * self.factor, fr3.DQ_PLAN * self.factor)
         q_pred = q + dq * horizon + np.sign(dq) * self._braking_distance(dq)
-        outward = ((q_pred < self.q_min) & (dq < 0)) | ((q_pred > self.q_max) & (dq > 0))
-        inward_from_outside = ((q < self.q_min) & (dq > 0)) | ((q > self.q_max) & (dq < 0))
+        lo, hi = self.plan_q_min, self.plan_q_max
+        outward = ((q_pred < lo) & (dq < 0)) | ((q_pred > hi) & (dq > 0))
+        inward_from_outside = ((q < lo) & (dq > 0)) | ((q > hi) & (dq < 0))
         dq = np.where(outward & ~inward_from_outside, 0.0, dq)
         if self._workspace_violation(q + dq * horizon + np.sign(dq) * self._braking_distance(dq), q):
             raise Rejected("workspace", "Jog would leave the allowed workspace.")

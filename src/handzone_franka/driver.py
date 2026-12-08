@@ -122,7 +122,7 @@ class Driver:
             caps.append("gripper")
         return Description(
             session_kind=self.cfg.robot.kind, joint_names=JOINT_NAMES,
-            limits=JointLimits(q_min=list(self.validator.q_min), q_max=list(self.validator.q_max),
+            limits=JointLimits(q_min=list(self.validator.plan_q_min), q_max=list(self.validator.plan_q_max),
                                dq_max=list(fr3.DQ_MAX)),
             max_dynamics_factor=self.cfg.policy.max_dynamics_factor,
             gripper_max_width=self.backend.gripper_max_width, capabilities=caps, epoch=self.epoch)
@@ -173,7 +173,7 @@ class Driver:
             case JointPathTarget():
                 return v.plan_joints(q, [np.array(w) for w in target.waypoints], "joint_path")
             case PoseTarget():
-                v.check_start(q)
+                v.check_start(q, recovery=True)  # plan_joints checks the goal
                 pose = fr3.pose_matrix(target.position, target.orientation)
                 goal = v.solve_pose(pose, q, target.elbow)
                 return v.plan_joints(q, [goal], "joints")
@@ -387,7 +387,8 @@ class Driver:
 
         active = self._active
         if active is not None and active.dispatched and active.stopping is None:
-            violation, code = self.validator.monitor(snap.q, snap.dq), None
+            # A finished motion is finished: settling around its goal is not a violation.
+            violation, code = (self.validator.monitor(snap.q, snap.dq) if status.running else None), None
             if violation:
                 code = "joint_limits" if violation.startswith("joint") else "workspace"
             elif active.line is not None:
