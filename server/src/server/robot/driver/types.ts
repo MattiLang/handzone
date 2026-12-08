@@ -81,6 +81,11 @@ export type MoveTarget =
 	| { kind: 'pose', position: Vec3, orientation: Quaternion, elbow?: number | null }
 	/** Straight TCP line */
 	| { kind: 'linear', position: Vec3, orientation: Quaternion }
+	/** Poses visited in order, each solved from the previous one (capability move.pose_path) */
+	| { kind: 'pose_path', poses: PathPose[] }
+
+/** One pose of a pose_path: reached by any path, or along a straight TCP line (linear, keeps the previous elbow) */
+export type PathPose = { position: Vec3, orientation: Quaternion, elbow?: number | null, linear?: boolean }
 
 export type JogCommand =
 	| { mode: 'joint', velocity: number[], ttlMs?: number }
@@ -114,6 +119,8 @@ export interface CommandResult {
 	qGoal?: number[]
 	/** Joint waypoints of a preview, for display */
 	waypoints?: number[][]
+	/** Preview of a pose_path: the joint configuration at each pose */
+	poseQ?: number[][]
 }
 
 /** A command in flight: `accepted` settles first (accepted or rejected), `done` with the final status. */

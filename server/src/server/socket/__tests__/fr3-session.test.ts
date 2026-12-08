@@ -167,6 +167,27 @@ describe('FR3 session end to end', { skip: !DRIVER_URL && 'set FR3_DRIVER_URL to
 		assert.match(String(message), /target/)
 	})
 
+	it('previews and runs a pose path', async () => {
+		const alice = await join('alice')
+		assert.ok(alice.description!.capabilities.includes('move.pose_path'))
+		assert.equal((await alice.move({ kind: 'joints', q: READY })).status, 'succeeded')
+		const poses = [
+			{ position: [0.4, 0, 0.45], orientation: [1, 0, 0, 0] },
+			{ position: [0.4, 0.1, 0.45], orientation: [1, 0, 0, 0], linear: true },
+			{ position: [0.35, 0.1, 0.35], orientation: [1, 0, 0, 0] },
+		]
+		const [ok, preview] = await alice.request('robot:preview', { target: { kind: 'pose_path', poses } })
+		assert.ok(ok)
+		const result = preview as RobotResultOut
+		assert.equal(result.status, 'succeeded')
+		assert.equal(result.poseQ!.length, 3)
+		assert.deepEqual(result.poseQ![2], result.qGoal)
+		assert.equal((await alice.move({ kind: 'pose_path', poses })).status, 'succeeded')
+		const [valid, message] = await alice.request('robot:move', { target: { kind: 'pose_path', poses: [{ ...poses[1], elbow: 0.2 }] } })
+		assert.equal(valid, false)
+		assert.match(String(message), /elbow/)
+	})
+
 	it('lets only the pendant owner command, and everyone stop', async () => {
 		const alice = await join('alice')
 		const bob = await join('bob')

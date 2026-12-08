@@ -156,6 +156,8 @@ export class UrDriver extends (EventEmitter as new () => TypedEmitter<DriverEven
 					: `movel(p[${fmt(pose)}],a=${fmt([l.a])},v=${fmt([l.v])})\n`
 				break
 			}
+			case 'pose_path':
+				return settledHandle(id, { status: 'rejected', code: 'not_supported', message: 'This robot does not take pose paths.' })
 			default:
 				return this.invalid(id, 'Unknown target kind.')
 		}
