@@ -51,6 +51,11 @@ const Target = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('joint_path'), waypoints: z.array(joints).min(1).max(500) }),
 	z.object({ kind: z.literal('pose'), position: vec3, orientation: quaternion, elbow: finite.optional() }),
 	z.object({ kind: z.literal('linear'), position: vec3, orientation: quaternion }),
+	z.object({
+		kind: z.literal('pose_path'),
+		poses: z.array(z.object({ position: vec3, orientation: quaternion, elbow: finite.optional(), linear: z.boolean().optional() })
+			.refine(p => !(p.linear && p.elbow !== undefined), 'a linear pose keeps the previous elbow: omit elbow')).min(1).max(50),
+	}),
 ])
 const Move = z.object({ target: Target, speed: z.number().gt(0).lte(1).optional() })
 const Preview = z.object({ target: Target })
@@ -84,6 +89,7 @@ export const toResultOut = (command: RobotResultOut['command'], id: string, resu
 	...(result.message ? { message: result.message } : {}),
 	...(result.qGoal ? { qGoal: result.qGoal } : {}),
 	...(result.waypoints ? { waypoints: result.waypoints } : {}),
+	...(result.poseQ ? { poseQ: result.poseQ } : {}),
 })
 
 export const toDescriptionOut = (d: RobotDescription): RobotDescriptionOut => ({

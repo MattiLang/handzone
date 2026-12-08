@@ -12,8 +12,20 @@
  * robot description before offering a command.
  */
 
-/** joints: q. joint_path: waypoints. pose: position + orientation, any path. linear: position + orientation, straight TCP line. */
-export type RobotTargetKind = 'joints' | 'joint_path' | 'pose' | 'linear'
+/** joints: q. joint_path: waypoints. pose: position + orientation, any path. linear: position + orientation, straight TCP line. pose_path: poses, visited in order (capability move.pose_path). */
+export type RobotTargetKind = 'joints' | 'joint_path' | 'pose' | 'linear' | 'pose_path'
+
+/** One pose of a pose_path */
+export type RobotPathPoseIn = {
+	/** TCP position [x, y, z] in m */
+	position: number[]
+	/** TCP orientation quaternion [x, y, z, w] */
+	orientation: number[]
+	/** Joint 3 position [rad]; omitted = nearest to the previous pose. Not with linear. */
+	elbow?: number
+	/** Reach this pose along a straight TCP line from the previous one (default false: any path) */
+	linear?: boolean
+}
 
 /** Target of a move or preview */
 export type RobotTargetIn = {
@@ -28,6 +40,8 @@ export type RobotTargetIn = {
 	orientation?: number[]
 	/** Redundancy: joint 3 position [rad] for robots with the elbow capability (kind pose); omitted = nearest */
 	elbow?: number
+	/** TCP poses visited in order in one motion (kind pose_path), at most 50; each is solved from the previous one */
+	poses?: RobotPathPoseIn[]
 }
 
 /** robot:move */
@@ -87,6 +101,8 @@ export type RobotResultOut = {
 	qGoal?: number[]
 	/** Joint waypoints of a preview [rad], for display */
 	waypoints?: number[][]
+	/** Preview of a pose_path: the joint configuration at each pose [rad] (also contained in waypoints) */
+	poseQ?: number[][]
 }
 
 export type RobotSessionKind = 'simulated' | 'physical'
@@ -109,7 +125,7 @@ export type RobotDescriptionOut = {
 	maxDynamicsFactor: number
 	/** Gripper opening [m]; absent without a gripper */
 	gripperMaxWidth?: number
-	/** move.joints, move.joint_path, move.pose, move.linear, preview, jog.joint, jog.cartesian, elbow, recover, gripper */
+	/** move.joints, move.joint_path, move.pose, move.linear, move.pose_path, preview, jog.joint, jog.cartesian, elbow, recover, gripper */
 	capabilities: string[]
 }
 

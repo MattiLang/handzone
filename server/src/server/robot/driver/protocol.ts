@@ -58,7 +58,7 @@ export type ProtocolDriverOptions = {
 
 type WireResult = {
 	type: 'result', id: string | null, status: CommandResult['status'], code?: ReasonCode | null,
-	message?: string | null, q_goal?: number[] | null, waypoints?: number[][] | null,
+	message?: string | null, q_goal?: number[] | null, waypoints?: number[][] | null, pose_q?: number[][] | null,
 }
 
 type WireDescription = {
@@ -84,6 +84,7 @@ const toResult = (msg: WireResult): CommandResult => {
 	if (msg.message) result.message = msg.message
 	if (msg.q_goal) result.qGoal = msg.q_goal
 	if (msg.waypoints) result.waypoints = msg.waypoints
+	if (msg.pose_q) result.poseQ = msg.pose_q
 	return result
 }
 
@@ -113,8 +114,19 @@ const toState = (msg: WireState): RobotState => ({
 	error: msg.error ?? null,
 })
 
-const toWireTarget = (target: MoveTarget): Record<string, unknown> =>
-	target.kind === 'pose' ? { ...target, elbow: target.elbow ?? null } : { ...target }
+const toWireTarget = (target: MoveTarget): Record<string, unknown> => {
+	switch (target.kind) {
+		case 'pose': return { ...target, elbow: target.elbow ?? null }
+		case 'pose_path': return {
+			kind: 'pose_path',
+			poses: target.poses.map(p => ({
+				position: p.position, orientation: p.orientation, linear: p.linear ?? false,
+				...(p.linear ? {} : { elbow: p.elbow ?? null }),
+			})),
+		}
+		default: return { ...target }
+	}
+}
 
 export class ProtocolDriver extends (EventEmitter as new () => TypedEmitter<DriverEvents>) implements RobotDriver {
 	description: RobotDescription | null = null
