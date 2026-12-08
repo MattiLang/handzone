@@ -35,17 +35,47 @@ export type DevLoginState = {
 	configuredTypes: string[]
 	/** sessionKind of every connected robot; null when the robot manager is not running */
 	sessionKinds: (string | undefined)[] | null
+	/** Lab override (DEV_LOGIN_PHYSICAL): physical FR3 sessions allowed, from these client addresses only */
+	physicalOverride?: { enabled: boolean, allowedAddresses: string[] }
 }
 
-/** Returns why the development login may not be used, or null when it may */
-export const devLoginBlocker = (state: DevLoginState): string | null => {
+/** Client address without the IPv4-mapped IPv6 prefix */
+export const normalizeAddress = (address: string | null | undefined) =>
+	(address ?? '').trim().replace(/^::ffff:/i, '')
+
+/** Comma-separated list to trimmed entries */
+export const parseList = (list: string) => list.split(',').map(entry => entry.trim()).filter(Boolean)
+
+/** Whether a connected robot is (or could be) physical */
+export const physicalRobotConnected = (state: Pick<DevLoginState, 'sessionKinds'>) =>
+	state.sessionKinds !== null && state.sessionKinds.some(kind => kind !== 'simulated')
+
+/**
+ * Returns why the development login may not be used, or null when it may.
+ * `address` is the client's IP address; only the physical override looks at it.
+ */
+export const devLoginBlocker = (state: DevLoginState, address?: string | null): string | null => {
 	if (!state.enabled) return 'The development login is disabled.'
 	if (state.nodeEnv === 'production') return 'The development login is not available in production.'
 	if (state.configuredTypes.includes('ur')) return 'A physical UR robot is configured.'
 	if (state.sessionKinds === null) return 'Robot connections cannot be checked yet.'
-	if (state.sessionKinds.some(kind => kind !== 'simulated')) return 'A physical robot is connected.'
+	if (physicalRobotConnected(state)) {
+		const override = state.physicalOverride
+		if (!override?.enabled) return 'A physical robot is connected.'
+		const client = normalizeAddress(address)
+		if (!client || !override.allowedAddresses.map(normalizeAddress).includes(client)) {
+			return `A physical robot is connected, and ${client || 'this client'} is not allowed to use the development login with it.`
+		}
+	}
 	return null
 }
+
+/**
+ * Whether a development user counts as a teacher (admin). With a physical robot connected only
+ * the names in the override's admin list do, whatever they ticked at login.
+ */
+export const devUserIsAdmin = (id: string, ticked: boolean, physical: boolean, admins: string[]) =>
+	physical ? admins.map(name => devUserId(name)).includes(id) : ticked
 
 /** Lowercase id part derived from a display name */
 export const devUserId = (name: string) => {

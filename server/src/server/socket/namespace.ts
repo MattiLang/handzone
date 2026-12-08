@@ -27,7 +27,7 @@ import { handleUnityEvents } from './unity'
 import { broadcastRobot, handleRobotEvents } from './robot'
 import { UrConnection } from '../robot/connection'
 import { validateAccessToken, generateAccessToken } from '@/server/db/jwt'
-import { currentDevLoginBlocker, isDevUser } from '@/server/db/dev-login'
+import { currentDevLoginBlocker, isDevUser, withDevAdmin } from '@/server/db/dev-login'
 
 // import types
 import type { Namespace } from 'socket.io'
@@ -51,11 +51,11 @@ export const initNamespace = (namespace: Namespace<NamespaceClientToServerEvents
 		validateAccessToken(token).then(({ user, robot: tokenRobot }) => {
 			// a token is issued for one robot session
 			if (tokenRobot.name !== robot.info.name) throw new Error(`Access token is for robot ${tokenRobot.name}`)
-			const devBlocker = isDevUser(user.id) ? currentDevLoginBlocker() : null
+			const devBlocker = isDevUser(user.id) ? currentDevLoginBlocker(socket.handshake.address) : null
 			if (devBlocker) throw new Error(`Development login refused: ${devBlocker}`)
 
 			// attach the user to the socket
-			socket.data.user = user
+			socket.data.user = withDevAdmin(user)
 			socket.data.robot = robot
 			socket.data.type = socket.handshake.auth.type as typeof socket.data.type
 			socket.data.color = '#' + (Math.random() * 0xFFFFFF << 0).toString(16)

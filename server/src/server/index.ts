@@ -43,6 +43,8 @@ next.prepare().then(() => {
 
 		// handle all other requests through nextjs
 		express.all('*', (req, res) => {
+			// the client's address for pages (development login with a physical robot); never the client's own value
+			req.headers['x-handzone-client-address'] = req.socket.remoteAddress ?? ''
 			handle(req, res)
 		})
 

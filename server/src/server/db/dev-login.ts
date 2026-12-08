@@ -19,17 +19,34 @@
 
 // import dependencies
 import { env } from '../environment'
-import { devLoginBlocker } from './dev-login-policy'
+import { devLoginBlocker, devUserIsAdmin, isDevUser, parseList, physicalRobotConnected } from './dev-login-policy'
 
-export { isDevUser, devUserId, DEV_USER_PREFIX } from './dev-login-policy'
+export { isDevUser, devUserId, DEV_USER_PREFIX, normalizeAddress } from './dev-login-policy'
 
-/** Why the development login may not be used right now, or null when it may */
-export const currentDevLoginBlocker = () => devLoginBlocker({
+/** Lab override settings from the environment */
+const physicalOverride = () => ({
+	enabled: env.DEV_LOGIN_PHYSICAL,
+	allowedAddresses: parseList(env.DEV_LOGIN_ALLOWED_ADDRESSES),
+})
+
+/** sessionKind of every connected robot, null when the robot manager is not running */
+const sessionKinds = () => global.robots
+	? [...global.robots.connections.values()].map(connection => connection.driver.description?.sessionKind)
+	: null
+
+/** Why the development login may not be used right now from `address`, or null when it may */
+export const currentDevLoginBlocker = (address?: string | null) => devLoginBlocker({
 	enabled: env.DEV_LOGIN,
 	nodeEnv: env.NODE_ENV,
 	configuredTypes: env.ROBOTS.map(robot => robot.type),
 	// read through the global, so importing this module never starts the robot manager
-	sessionKinds: global.robots
-		? [...global.robots.connections.values()].map(connection => connection.driver.description?.sessionKind)
-		: null,
-})
+	sessionKinds: sessionKinds(),
+	physicalOverride: physicalOverride(),
+}, address)
+
+/** A development user with the admin flag that applies right now (see devUserIsAdmin) */
+export const withDevAdmin = <T extends { id: string, admin: boolean }>(user: T): T => {
+	if (!isDevUser(user.id)) return user
+	const physical = physicalRobotConnected({ sessionKinds: sessionKinds() })
+	return { ...user, admin: devUserIsAdmin(user.id, user.admin, physical, parseList(env.DEV_LOGIN_ADMINS)) }
+}
