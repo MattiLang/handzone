@@ -24,6 +24,7 @@ import { robots } from '@/server/robot'
 import { docker } from '@/server/docker'
 import { verifyPin } from '@/server/db/pin'
 import { generateAccessToken } from '@/server/db/jwt'
+import { chooseRealSession } from './real-session'
 import { socketLogger as logger } from '../logger'
 import { prisma } from '@/server/db'
 
@@ -189,11 +190,15 @@ export const init = () => {
 		})
 
 		// join real robot
-		socket.on('real', async (callback) => {
-			logger.info('Real robot requested', { user: socket.data.user })
+		socket.on('real', async (robotOrCallback, maybeCallback) => {
+			// 'real' (callback) as before, or 'real' (robot name, callback)
+			const robotName = typeof robotOrCallback === 'string' ? robotOrCallback : null
+			const callback = typeof robotOrCallback === 'function' ? robotOrCallback : maybeCallback
+			if (typeof callback !== 'function') return
+			logger.info('Real robot requested', { user: socket.data.user, robot: robotName })
 
-			// check if the user has access to a real robot
-			const request = await prisma.robotSessionRequest.findFirst({
+			// the user's approved sessions that are running now
+			const requests = await prisma.robotSessionRequest.findMany({
 				where: {
 					userId: socket.data.user.id,
 					session: {
@@ -214,14 +219,17 @@ export const init = () => {
 							robot: true
 						}
 					}
-				}
+				},
+				orderBy: { session: { start: 'asc' } },
 			})
 
-			// check if the request was found
-			if (!request) {
-				logger.info('Real robot request denied, no approved session', { user: socket.data.user })
-				return callback(false, 'Cound not find an approved scheduled session for the user')
+			// the named robot, or the only one the user may use now
+			const chosen = chooseRealSession(requests, robotName)
+			if ('error' in chosen) {
+				logger.info('Real robot request denied, no matching approved session', { user: socket.data.user, robot: robotName, reason: chosen.error })
+				return callback(false, chosen.error)
 			}
+			const request = chosen.request
 
 			// get the real robot
 			const robot = robots.connections.get(request.session.robot.name)

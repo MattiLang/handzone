@@ -47,7 +47,8 @@ export interface ServerToClientEvents {
 
 export interface ClientToServerEvents {
 	message: (message: string) => void
-	real: (callback: CallbackFn<JoinSessionOut>) => void
+	/** Join a real robot in an approved session; name the robot when sessions for several are approved */
+	real: (robotOrCallback: string | null | CallbackFn<JoinSessionOut>, callback?: CallbackFn<JoinSessionOut>) => void
 	virtual: (type: SessionType, callback: CallbackFn<JoinSessionOut>) => void
 	join: (address: string, callback: CallbackFn<JoinSessionOut>) => void
 	namespace: (callback: CallbackFn<JoinSessionOut>) => void
