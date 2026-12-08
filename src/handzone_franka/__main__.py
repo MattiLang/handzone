@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = config_module.load(args.config)
     log.info("Starting %s FR3 driver (max dynamics factor %.2f, recovery %s)",
              cfg.robot.kind, cfg.policy.max_dynamics_factor, cfg.policy.recovery)
+    if cfg.robot.rehearsal:
+        log.warning("REHEARSAL: simulated robot; clients are asked to treat it as a physical session")
 
     with contextlib.ExitStack() as stack:
         host = stack.enter_context(simulator(args.render)) if cfg.robot.host == "sim" else cfg.robot.host

@@ -24,6 +24,8 @@ class RobotConfig(_Section):
     kind: Literal["simulated", "physical"]
     host: str = Field(description='Robot (FCI) address, or "sim" to start an embedded franky-sim.')
     gripper: bool = True
+    rehearsal: bool = Field(False, description="Simulation only: the description says rehearsal, so clients "
+                                                "can rehearse a physical session without the robot.")
 
 
 class ServerConfig(_Section):
@@ -89,7 +91,15 @@ class Config(_Section):
                 raise ValueError("physical robots require policy.recovery = \"explicit\"")
             if self.robot.host == "sim":
                 raise ValueError('robot.kind = "physical" cannot use host = "sim"')
+            if self.robot.rehearsal:
+                raise ValueError('robot.rehearsal is for simulated robots only')
+        if self.robot.rehearsal:
+            if self.robot.host != "sim":
+                raise ValueError('robot.rehearsal needs the embedded simulator (host = "sim")')
+            if self.policy.recovery != "explicit":
+                raise ValueError('a rehearsal behaves like a physical session: policy.recovery = "explicit"')
         return self
+
 
     @property
     def q_min(self) -> np.ndarray:

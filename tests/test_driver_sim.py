@@ -157,6 +157,7 @@ def scenario(fn):
 async def test_description_and_state_stream(c: Client):
     d = c.description
     assert d["model"] == "franka_research_3" and d["session_kind"] == "simulated" and d["dof"] == 7
+    assert d["rehearsal"] is False
     assert {"move.pose", "jog.joint", "gripper", "elbow"} <= set(d["capabilities"])
     assert np.all(np.array(d["limits"]["q_max"]) < fr3.Q_MAX)
     first = c.state["seq"]

@@ -21,7 +21,7 @@ On connect the driver sends a `description`, then `state` messages at about 50 H
 
 ```json
 {"type": "description", "protocol_version": "0.1", "model": "franka_research_3",
- "session_kind": "simulated", "dof": 7, "joint_names": ["fr3_joint1", "..."],
+ "session_kind": "simulated", "rehearsal": false, "dof": 7, "joint_names": ["fr3_joint1", "..."],
  "base_frame": "fr3_link0", "tcp_frame": "fr3_hand_tcp",
  "limits": {"q_min": [...], "q_max": [...], "dq_max": [...]},
  "max_dynamics_factor": 0.5, "gripper_max_width": 0.08,

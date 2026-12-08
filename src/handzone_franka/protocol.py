@@ -165,6 +165,8 @@ class Description(_Message):
     protocol_version: str = PROTOCOL_VERSION
     model: Literal["franka_research_3"] = "franka_research_3"
     session_kind: Literal["simulated", "physical"]
+    rehearsal: bool = Field(False, description="Simulated, but run under the physical session's settings: "
+                                               "clients should treat it as a physical session.")
     dof: int = 7
     joint_names: list[str]
     base_frame: str = "fr3_link0"

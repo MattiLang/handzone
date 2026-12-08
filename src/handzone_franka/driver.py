@@ -122,7 +122,7 @@ class Driver:
         if self.backend.gripper is not None:
             caps.append("gripper")
         return Description(
-            session_kind=self.cfg.robot.kind, joint_names=JOINT_NAMES,
+            session_kind=self.cfg.robot.kind, rehearsal=self.cfg.robot.rehearsal, joint_names=JOINT_NAMES,
             limits=JointLimits(q_min=list(self.validator.plan_q_min), q_max=list(self.validator.plan_q_max),
                                dq_max=list(fr3.DQ_MAX)),
             max_dynamics_factor=self.cfg.policy.max_dynamics_factor,

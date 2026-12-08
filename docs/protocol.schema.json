@@ -586,6 +586,12 @@
             "title": "Session Kind",
             "type": "string"
           },
+          "rehearsal": {
+            "default": false,
+            "description": "Simulated, but run under the physical session's settings: clients should treat it as a physical session.",
+            "title": "Rehearsal",
+            "type": "boolean"
+          },
           "dof": {
             "default": 7,
             "title": "Dof",
