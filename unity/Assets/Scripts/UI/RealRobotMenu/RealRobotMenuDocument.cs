@@ -19,6 +19,9 @@
 
 #region
 
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -35,6 +38,10 @@ public class RealRobotMenuDocument : MonoBehaviour
     private Button _joinButton;
     private Button _backButton;
     private Button _returnButton;
+    private readonly List<Button> _robotButtons = new();
+
+    // The server's refusal when several robots have an approved session now: "... (fr3, fr3-rehearsal): choose one."
+    private static readonly Regex ChooseRobot = new(@"\(([^)]*)\):\s*choose one");
 
     /// <summary>
     /// Called when the script instance is being loaded.
@@ -88,6 +95,7 @@ public class RealRobotMenuDocument : MonoBehaviour
     /// <param name="err">The error message.</param>
     private void DisplayError(string err)
     {
+        if (err != null && ChooseRobot.IsMatch(err)) return; // Join shows the robot choice instead
         _statusLabel.text = err;
         Debug.LogWarning(err);
     }
@@ -99,6 +107,20 @@ public class RealRobotMenuDocument : MonoBehaviour
     private void DisplayAvailability(string obj)
     {
         _statusLabel.text = "Real robot available, press Join to connect.";
+    }
+
+    private void AddRobotButton(string robotName)
+    {
+        var button = new Button(() => Join(robotName)) { text = $"Join {robotName}" };
+        button.AddToClassList("button");
+        _joinButton.parent.Insert(_joinButton.parent.IndexOf(_joinButton) + 1 + _robotButtons.Count, button);
+        _robotButtons.Add(button);
+    }
+
+    private void ClearRobotButtons()
+    {
+        foreach (var button in _robotButtons) button.RemoveFromHierarchy();
+        _robotButtons.Clear();
     }
 
     /// <summary>
@@ -114,14 +136,32 @@ public class RealRobotMenuDocument : MonoBehaviour
     /// Called when the join button is clicked.
     /// Requests a real session and handles the response.
     /// </summary>
-    private async void OnJoinClicked()
+    private void OnJoinClicked() => Join(null);
+
+    /// <summary>
+    /// Requests a real session (for one robot, or the server's choice when null) and loads the session scene.
+    /// When the user has approved sessions for several robots, offers one button per robot.
+    /// </summary>
+    private async void Join(string robotName)
     {
-        _statusLabel.text = "No real robot available. Requesting permission...";
-        var success = await GlobalClient.Instance.RequestRealSession();
+        ClearRobotButtons();
+        _statusLabel.text = robotName == null ? "Requesting the real robot session..." : $"Requesting {robotName}...";
+        var success = await GlobalClient.Instance.RequestRealSession(robotName);
 
         if (!success)
         {
-            _statusLabel.text = "Failed to request real robot session.";
+            var error = GlobalClient.Instance.LastRealSessionError ?? "Failed to request real robot session.";
+            var choice = ChooseRobot.Match(error);
+            if (choice.Success)
+            {
+                _statusLabel.text = "You have approved sessions for several robots. Choose one:";
+                foreach (var name in choice.Groups[1].Value.Split(',').Select(n => n.Trim()).Where(n => n.Length > 0))
+                    AddRobotButton(name);
+            }
+            else
+            {
+                _statusLabel.text = error;
+            }
         }
         // If the request was successful, load the session scene
         else

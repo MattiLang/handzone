@@ -276,16 +276,22 @@ public class GlobalClient : MonoBehaviour
         }, SessionType);
     }
 
+    /// <summary>The server's reason when the last <see cref="RequestRealSession"/> failed; null after a success.</summary>
+    public string LastRealSessionError { get; private set; }
+
     /// <summary>
-    /// Requests a physical robot session from the server and join it.
+    /// Requests a real robot session from the server and join it.
     /// </summary>
-    public async Task<bool> RequestRealSession()
+    /// <param name="robotName">The robot to join (e.g. fr3 or fr3-rehearsal). Null: the server picks the one robot
+    /// the user has an approved session for now, and refuses when there are several.</param>
+    public async Task<bool> RequestRealSession(string robotName = null)
     {
         var tcs = new TaskCompletionSource<bool>();
 
-        await _client.EmitAsync("real", response =>
+        Action<SocketIOResponse> ack = response =>
         {
             var success = response.GetValue<bool>();
+            LastRealSessionError = success ? null : response.GetValue<string>(1);
             if (success)
                 UnityMainThreadDispatcher.Instance().Enqueue(() =>
                 {
@@ -298,10 +304,13 @@ public class GlobalClient : MonoBehaviour
                 {
                     var error = response.GetValue<string>(1);
                     OnSessionJoinFailed?.Invoke(error);
-                    Debug.LogWarning($"Could not join real robot session: {error}");
+                    Debug.LogWarning($"Could not join real robot session{(robotName != null ? $" ({robotName})" : "")}: {error}");
                 });
             tcs.SetResult(success);
-        });
+        };
+
+        if (string.IsNullOrEmpty(robotName)) await _client.EmitAsync("real", ack);
+        else await _client.EmitAsync("real", ack, robotName);
 
         return await tcs.Task;
     }
