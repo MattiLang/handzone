@@ -54,7 +54,6 @@ _MODES = {
 class Snapshot:
     q: np.ndarray
     dq: np.ndarray
-    tcp: np.ndarray  # 4x4, base frame
     elbow: float
     robot_mode: str
     has_errors: bool
@@ -100,7 +99,7 @@ class FrankyBackend:
         s = self.robot.state
         has_errors = self.robot.has_errors
         return Snapshot(
-            q=np.array(s.q), dq=np.array(s.dq), tcp=np.array(s.O_T_EE.matrix),
+            q=np.array(s.q), dq=np.array(s.dq),
             elbow=float(s.elbow.joint_3_pos),
             robot_mode=_MODES.get(s.robot_mode, "error"),
             # Note: bool(state.current_errors) is True even when empty; use has_errors.

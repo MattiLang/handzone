@@ -421,10 +421,13 @@ class Driver:
         else:
             mode = snap.robot_mode if snap.robot_mode in ("guiding", "user_stopped") else "idle"
         grip = self._gripper_state
+        # From the measured q, not O_T_EE: franky-sim reports O_T_EE for the commanded joints,
+        # ahead of q while moving. On the robot both agree (startup checks F_T_EE against ours).
+        tcp = fr3.forward(snap.q, self.validator.tcp)
         return State(
             seq=self._seq, time=time.time(), epoch=self.epoch, mode=mode,
-            q=list(snap.q), dq=list(snap.dq), tcp_position=list(snap.tcp[:3, 3]),
-            tcp_orientation=list(fr3.matrix_to_quaternion(snap.tcp[:3, :3])), elbow=snap.elbow,
+            q=list(snap.q), dq=list(snap.dq), tcp_position=list(tcp[:3, 3]),
+            tcp_orientation=list(fr3.matrix_to_quaternion(tcp[:3, :3])), elbow=snap.elbow,
             gripper_width=None if grip is None else grip.width,
             gripper_grasped=None if grip is None else grip.grasped,
             active_command=None if self._active is None else self._active.id,

@@ -222,6 +222,27 @@ async def test_linear_move_stays_on_its_line(c: Client):
 
 
 @scenario
+async def test_state_tcp_matches_its_joints_while_moving(c: Client):
+    # franky-sim reports O_T_EE for the commanded joints, ~100 ms ahead of the measured q;
+    # clients that pose a model from q and compare it with the TCP need both from one sample.
+    assert (await c.move({"kind": "joints", "q": list(READY)}, speed=1.0))["status"] == "succeeded"
+    await c.settle()
+    target = READY.copy()
+    target[0] += 0.3
+    command_id = await c.send({"type": "move", "speed": 0.5, "target": {"kind": "joints", "q": list(target)}})
+    worst, moving = 0.0, 0
+    while not any(r["status"] in FINAL for r in c.results(command_id)):
+        s = c.state
+        if abs(s["dq"][0]) > 0.05:
+            moving += 1
+            worst = max(worst, float(np.linalg.norm(fr3.forward(np.array(s["q"]))[:3, 3] - s["tcp_position"])))
+        await asyncio.sleep(0.02)
+    assert (await c.final(command_id))["status"] == "succeeded"
+    assert moving > 5
+    assert worst < 1e-6
+
+
+@scenario
 async def test_joint_path_through_recorded_poses(c: Client):
     from conftest import ROOT
     poses = json.loads((ROOT / "tests/fixtures/recorded_poses.json").read_text())["poses"]
