@@ -27,7 +27,8 @@ using UnityEngine;
 /// The robot's table, built from measurements in the robot base frame (x forward, y left, z up, m),
 /// so it stays aligned with the twin wherever the robot is placed. Put it on a child of the robot's
 /// base link. Visual only: no colliders, so nothing can push the kinematic twin.
-/// Defaults: FR3 lab table, measured 3 Dec 2026 (top 75.5 cm above the floor; top thickness and legs not measured).
+/// Defaults: FR3 lab table, measured by Matti (top 75.5 cm above the floor on 3 Dec 2026; top thickness,
+/// legs and base plate on 8 Dec 2026). The extents come from the lab layout.
 /// </summary>
 [ExecuteAlways]
 public class LabTable : MonoBehaviour
@@ -39,20 +40,21 @@ public class LabTable : MonoBehaviour
     public float yMax = 0.375f;
     [Tooltip("Height of the top surface relative to the robot base (the robot stands on the base plate).")]
     public float topZ = -0.01f;
-    [Tooltip("Not measured yet.")]
-    public float topThickness = 0.03f;
+    public float topThickness = 0.025f;
 
     [Header("Frame")]
     [Tooltip("Top surface above the floor.")]
     public float heightAboveFloor = 0.755f;
-    [Tooltip("Square leg section. Not measured yet.")]
-    public float legSize = 0.05f;
-    [Tooltip("Leg distance from the table edges. Not measured yet.")]
-    public float legInset = 0.03f;
+    [Tooltip("Square leg section.")]
+    public float legSize = 0.04f;
+    [Tooltip("Leg distance from the table edges (0: legs at the very corners).")]
+    public float legInset = 0f;
 
-    [Header("Robot base plate")]
-    [Tooltip("Approximate, not measured precisely.")]
-    public float basePlateSize = 0.25f;
+    [Header("Robot base plate (centred under the robot)")]
+    [Tooltip("Along robot x (forward).")]
+    public float basePlateLength = 0.30f;
+    [Tooltip("Along robot y (left).")]
+    public float basePlateWidth = 0.20f;
     public float basePlateThickness = 0.01f;
 
     [Header("Look")]
@@ -110,7 +112,7 @@ public class LabTable : MonoBehaviour
 
         // Base plate under the robot, from the table top up to the robot base
         Box(root.transform, "BasePlate", 0, 0, topZ + basePlateThickness / 2,
-            basePlateSize, basePlateSize, basePlateThickness, frame);
+            basePlateLength, basePlateWidth, basePlateThickness, frame);
     }
 
     /// <summary>An axis-aligned box given in the robot base frame (centre and size in m).</summary>
