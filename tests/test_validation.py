@@ -183,3 +183,55 @@ def test_robot_just_outside_its_range_can_be_moved_back_in(v):
     with pytest.raises(Rejected) as e:  # a straight line keeps the start's elbow: no recovery
         v.plan_linear(start, fr3.forward(READY, v.tcp))
     assert e.value.code == "start_outside_joint_limits"
+
+
+def _square(v):
+    """A 10 cm square in a horizontal plane in front of READY, back to the start pose."""
+    tcp = fr3.forward(READY, v.tcp)
+    corners = [[0.1, 0, 0], [0.1, 0.1, 0], [0, 0.1, 0], [0, 0, 0]]
+    poses = []
+    for c in corners:
+        pose = tcp.copy()
+        pose[:3, 3] += c
+        poses.append(pose)
+    return poses
+
+
+def test_pose_path_chains_ik_from_pose_to_pose(v):
+    poses = _square(v)
+    plan = v.plan_pose_path(READY, [(p, None, False) for p in poses])
+    assert plan.kind == "pose_path" and plan.keys == [0, 1, 2, 3]
+    for key, pose in zip(plan.keys, poses, strict=True):
+        assert np.allclose(fr3.forward(plan.waypoints[key], v.tcp), pose, atol=1e-4)
+    # Back at the start pose, solved from its neighbour: the arm returns to its start configuration.
+    assert np.max(np.abs(plan.q_goal - READY)) < 0.05
+
+
+def test_pose_path_linear_segments_stay_on_their_lines(v):
+    poses = _square(v)
+    plan = v.plan_pose_path(READY, [(p, None, True) for p in poses])
+    assert len(plan.waypoints) > 4 * 5 and len(plan.keys) == 4
+    previous = fr3.forward(READY, v.tcp)[:3, 3]
+    for key, pose in zip(plan.keys, poses, strict=True):
+        a, b = previous, pose[:3, 3]
+        segment = plan.waypoints[:key + 1] if key == plan.keys[0] else \
+            plan.waypoints[plan.keys[plan.keys.index(key) - 1] + 1:key + 1]
+        assert max(v.line_deviation(q, (a, b)) for q in segment) < 1e-3
+        previous = b
+
+
+def test_pose_path_names_the_pose_it_cannot_reach(v):
+    poses = _square(v)
+    far = poses[0].copy()
+    far[:3, 3] = [0.85, 0.8, 1.1]  # inside the box, beyond reach
+    with pytest.raises(Rejected) as e:
+        v.plan_pose_path(READY, [(poses[0], None, False), (far, None, False)])
+    assert e.value.code == "unreachable" and e.value.message.startswith("Pose 2:")
+
+
+def test_pose_path_linear_pose_cannot_also_set_the_elbow():
+    from pydantic import ValidationError
+
+    from handzone_franka.protocol import PathPose
+    with pytest.raises(ValidationError):
+        PathPose(position=[0.4, 0, 0.4], orientation=[1, 0, 0, 0], elbow=0.1, linear=True)

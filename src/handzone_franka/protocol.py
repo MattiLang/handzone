@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 PROTOCOL_VERSION = "0.1"
 
@@ -68,7 +68,33 @@ class LinearTarget(_Message):
     orientation: Quaternion
 
 
-Target = Annotated[JointsTarget | JointPathTarget | PoseTarget | LinearTarget, Field(discriminator="kind")]
+class PathPose(_Message):
+    position: Vec3
+    orientation: Quaternion
+    elbow: float | None = Field(None, description="Joint 3 position [rad]; omitted = nearest to the previous pose.")
+    linear: bool = Field(False, description="Reach this pose along a straight TCP line from the previous one, "
+                                            "keeping the previous elbow (elbow must then be omitted).")
+
+    @model_validator(mode="after")
+    def _linear_keeps_the_elbow(self):
+        if self.linear and self.elbow is not None:
+            raise ValueError("a linear pose keeps the previous elbow: omit elbow")
+        return self
+
+
+class PosePathTarget(_Message):
+    """TCP poses visited in order in one motion; it slows down at each pose.
+
+    Each pose's joint configuration is solved from the previous pose's (the first from
+    the current one), so consecutive poses keep similar arm configurations.
+    """
+
+    kind: Literal["pose_path"]
+    poses: Annotated[list[PathPose], Field(min_length=1, max_length=50)]
+
+
+Target = Annotated[JointsTarget | JointPathTarget | PoseTarget | LinearTarget | PosePathTarget,
+                   Field(discriminator="kind")]
 
 
 # --- Requests (client -> driver) ------------------------------------------
@@ -184,6 +210,7 @@ class Result(_Message):
     message: str | None = None
     q_goal: Vec7 | None = Field(None, description="Final joint configuration (move/preview).")
     waypoints: list[Vec7] | None = Field(None, description="Joint waypoints for preview display.")
+    pose_q: list[Vec7] | None = Field(None, description="pose_path preview: joint configuration at each pose.")
     final_error: float | None = Field(None, description="Max joint error at completion [rad].")
 
 

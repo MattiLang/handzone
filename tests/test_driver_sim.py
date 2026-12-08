@@ -466,3 +466,34 @@ async def test_joint_speed_stays_under_the_stated_cap(c: Client):
     assert np.all(commanded <= cap), f"commanded {np.round(commanded / cap, 3)} of the cap"
     assert np.all(measured <= cap), f"measured {np.round(measured / cap, 3)} of the cap"
     assert np.any(commanded > 0.8 * cap)  # the motion actually used its limits
+
+
+@scenario
+async def test_pose_path_preview_and_move(c: Client):
+    tcp = fr3.forward(READY)
+    orientation = list(fr3.matrix_to_quaternion(tcp[:3, :3]))
+    corners = [tcp[:3, 3] + d for d in ([0.1, 0, 0], [0.1, 0.1, 0], [0, 0.1, -0.05])]
+    target = {"kind": "pose_path", "poses": [
+        {"position": list(corners[0]), "orientation": orientation},
+        {"position": list(corners[1]), "orientation": orientation, "linear": True},
+        {"position": list(corners[2]), "orientation": orientation}]}
+    assert "move.pose_path" in c.description["capabilities"]
+    preview = await c.final(await c.send({"type": "preview", "target": target}))
+    assert preview["status"] == "succeeded", preview
+    assert len(preview["pose_q"]) == 3 and preview["pose_q"][-1] == preview["q_goal"]
+    for q in preview["pose_q"]:
+        assert q in preview["waypoints"]
+    for q, corner in zip(preview["pose_q"], corners, strict=True):
+        assert np.linalg.norm(fr3.forward(np.array(q))[:3, 3] - corner) < 1e-3
+
+    command_id = await c.send({"type": "move", "speed": 1.0, "target": target})
+    closest = [np.inf] * 3
+    while not any(r["status"] in FINAL for r in c.results(command_id)):
+        p = np.array(c.state["tcp_position"])
+        closest = [min(d, np.linalg.norm(p - corner)) for d, corner in zip(closest, corners, strict=True)]
+        await asyncio.sleep(0.01)
+    result = await c.final(command_id)
+    assert result["status"] == "succeeded", result
+    await c.settle()
+    assert np.linalg.norm(np.array(c.state["tcp_position"]) - corners[-1]) < 0.005
+    assert max(closest[:2]) < 0.01  # it went through the intermediate poses

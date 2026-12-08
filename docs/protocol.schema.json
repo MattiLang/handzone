@@ -246,7 +246,8 @@
                 "joint_path": "#/$defs/JointPathTarget",
                 "joints": "#/$defs/JointsTarget",
                 "linear": "#/$defs/LinearTarget",
-                "pose": "#/$defs/PoseTarget"
+                "pose": "#/$defs/PoseTarget",
+                "pose_path": "#/$defs/PosePathTarget"
               },
               "propertyName": "kind"
             },
@@ -262,6 +263,9 @@
               },
               {
                 "$ref": "#/$defs/LinearTarget"
+              },
+              {
+                "$ref": "#/$defs/PosePathTarget"
               }
             ],
             "title": "Target"
@@ -282,6 +286,81 @@
           "target"
         ],
         "title": "Move",
+        "type": "object"
+      },
+      "PathPose": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Position",
+            "type": "array"
+          },
+          "orientation": {
+            "description": "x, y, z, w",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Orientation",
+            "type": "array"
+          },
+          "elbow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Joint 3 position [rad]; omitted = nearest to the previous pose.",
+            "title": "Elbow"
+          },
+          "linear": {
+            "default": false,
+            "description": "Reach this pose along a straight TCP line from the previous one, keeping the previous elbow (elbow must then be omitted).",
+            "title": "Linear",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "position",
+          "orientation"
+        ],
+        "title": "PathPose",
+        "type": "object"
+      },
+      "PosePathTarget": {
+        "additionalProperties": false,
+        "description": "TCP poses visited in order in one motion; it slows down at each pose.\n\nEach pose's joint configuration is solved from the previous pose's (the first from\nthe current one), so consecutive poses keep similar arm configurations.",
+        "properties": {
+          "kind": {
+            "const": "pose_path",
+            "title": "Kind",
+            "type": "string"
+          },
+          "poses": {
+            "items": {
+              "$ref": "#/$defs/PathPose"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Poses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "poses"
+        ],
+        "title": "PosePathTarget",
         "type": "object"
       },
       "PoseTarget": {
@@ -354,7 +433,8 @@
                 "joint_path": "#/$defs/JointPathTarget",
                 "joints": "#/$defs/JointsTarget",
                 "linear": "#/$defs/LinearTarget",
-                "pose": "#/$defs/PoseTarget"
+                "pose": "#/$defs/PoseTarget",
+                "pose_path": "#/$defs/PosePathTarget"
               },
               "propertyName": "kind"
             },
@@ -370,6 +450,9 @@
               },
               {
                 "$ref": "#/$defs/LinearTarget"
+              },
+              {
+                "$ref": "#/$defs/PosePathTarget"
               }
             ],
             "title": "Target"
@@ -717,6 +800,27 @@
             "default": null,
             "description": "Joint waypoints for preview display.",
             "title": "Waypoints"
+          },
+          "pose_q": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 7,
+                  "minItems": 7,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "pose_path preview: joint configuration at each pose.",
+            "title": "Pose Q"
           },
           "final_error": {
             "anyOf": [

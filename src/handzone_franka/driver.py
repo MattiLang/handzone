@@ -39,6 +39,7 @@ from .protocol import (
     JointsTarget,
     LinearTarget,
     Move,
+    PosePathTarget,
     PoseTarget,
     Preview,
     Recover,
@@ -116,7 +117,7 @@ class Driver:
         await self._stop(code="client_disconnected")
 
     def description(self) -> Description:
-        caps = ["move.joints", "move.joint_path", "move.pose", "move.linear", "preview",
+        caps = ["move.joints", "move.joint_path", "move.pose", "move.linear", "move.pose_path", "preview",
                 "jog.joint", "jog.cartesian", "elbow", "recover"]
         if self.backend.gripper is not None:
             caps.append("gripper")
@@ -179,16 +180,21 @@ class Driver:
                 return v.plan_joints(q, [goal], "joints")
             case LinearTarget():
                 return v.plan_linear(q, fr3.pose_matrix(target.position, target.orientation))
+            case PosePathTarget():
+                return v.plan_pose_path(q, [(fr3.pose_matrix(p.position, p.orientation), p.elbow, p.linear)
+                                            for p in target.poses])
         raise AssertionError(target)
 
     async def _preview(self, request: Preview) -> None:
         snap = await self._run(self._io_pool, self.backend.read)
         plan = await self._run(None, self._plan, snap.q, request.target)
-        waypoints = plan.waypoints[:: max(1, len(plan.waypoints) // _PREVIEW_MAX_WAYPOINTS)]
-        if waypoints[-1] is not plan.q_goal:
-            waypoints.append(plan.q_goal)
+        # Thin out for display, always keeping each pose of a pose path and the goal.
+        step = max(1, len(plan.waypoints) // _PREVIEW_MAX_WAYPOINTS)
+        keep = set(range(0, len(plan.waypoints), step)) | set(plan.keys or []) | {len(plan.waypoints) - 1}
+        waypoints = [plan.waypoints[i] for i in sorted(keep)]
+        pose_q = [list(plan.waypoints[i]) for i in plan.keys] if plan.keys is not None else None
         await self._result(request.id, "succeeded", q_goal=list(plan.q_goal),
-                           waypoints=[list(w) for w in waypoints])
+                           waypoints=[list(w) for w in waypoints], pose_q=pose_q)
 
     async def _move(self, request: Move) -> None:
         self._check_epoch(request.epoch)

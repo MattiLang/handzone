@@ -40,9 +40,10 @@ class Rejected(Exception):
 class Plan:
     """A validated arm motion."""
 
-    kind: str  # "joints" | "joint_path" | "linear"
+    kind: str  # "joints" | "joint_path" | "linear" | "pose_path"
     waypoints: list[np.ndarray]  # joint goals; for "linear" the IK-sampled path
     line: tuple[np.ndarray, np.ndarray] | None = None  # TCP start and end of a "linear" move
+    keys: list[int] | None = None  # for "pose_path": index in waypoints where each pose is reached
 
     @property
     def q_goal(self) -> np.ndarray:
@@ -167,14 +168,19 @@ class Validator:
         model) cannot swing the arm away from the line.
         """
         self.check_start(start)
+        path, line = self._linear_segment(start, pose, start)
+        return Plan("linear", path, line=line)
+
+    def _linear_segment(self, q_from: np.ndarray, pose: np.ndarray, start: np.ndarray):
+        """IK-sampled straight TCP line from ``q_from`` to ``pose`` at q_from's elbow."""
         self.check_target_position(pose[:3, 3])
-        frames = fr3.forward_frames(start, self.tcp)
+        frames = fr3.forward_frames(q_from, self.tcp)
         p0, r0 = frames[-1][:3, 3], frames[-1][:3, :3]
         rot = fr3.rotation_error(pose[:3, :3], r0)
         steps = max(2, int(np.ceil(max(np.linalg.norm(pose[:3, 3] - p0) / 0.01,
                                        np.linalg.norm(rot) / np.radians(2)))) + 1)
-        elbow = float(start[2])
-        path, q = [], start
+        elbow = float(q_from[2])
+        path, q = [], q_from
         for s in np.linspace(0.0, 1.0, steps)[1:]:
             target = np.eye(4)
             target[:3, :3] = _axis_angle(rot * s) @ r0
@@ -184,7 +190,38 @@ class Validator:
             if violation:
                 raise Rejected("workspace", f"Line leaves the allowed workspace: {violation}.")
             path.append(q)
-        return Plan("linear", path, line=(p0.copy(), pose[:3, 3].copy()))
+        return path, (p0.copy(), pose[:3, 3].copy())
+
+    def plan_pose_path(self, start: np.ndarray, poses: list[tuple[np.ndarray, float | None, bool]]) -> Plan:
+        """Poses reached in order, each solved from the previous one (not from ``start``).
+
+        Each entry is (pose, elbow, linear): a linear pose is reached along a straight
+        TCP line at the previous pose's elbow, any other by a joint motion whose IK is
+        seeded with the previous configuration. Every segment is checked like the
+        corresponding single move.
+        """
+        self.check_start(start, recovery=not poses[0][2])
+        path: list[np.ndarray] = []
+        keys: list[int] = []
+        q = start
+        for i, (pose, elbow, linear) in enumerate(poses, start=1):
+            try:
+                if linear:
+                    if self._joint_violation_text(q, self.q_min, self.q_max):
+                        raise Rejected("start_outside_joint_limits",
+                                       "A straight line cannot start outside the operating range.")
+                    segment, _ = self._linear_segment(q, pose, start)
+                else:
+                    goal = self.solve_pose(pose, q, elbow)
+                    self.check_joint_goal(goal)
+                    self.check_segment(q, goal, start)
+                    segment = [goal]
+            except Rejected as e:
+                raise Rejected(e.code, f"Pose {i}: {e.message}") from None
+            path.extend(segment)
+            keys.append(len(path) - 1)
+            q = path[-1]
+        return Plan("pose_path", path, keys=keys)
 
     def line_deviation(self, q: np.ndarray, line: tuple[np.ndarray, np.ndarray]) -> float:
         """Distance [m] of the TCP at ``q`` from the segment ``line``."""
