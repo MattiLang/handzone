@@ -73452,10 +73452,69 @@ RectTransform:
     type: 3}
   m_PrefabInstance: {fileID: 352748264548209909}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &984196468
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 984196470}
+  - component: {fileID: 984196469}
+  m_Layer: 0
+  m_Name: LabLoader
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &984196469
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 984196468}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4ab9593ce07141ea9e05de02590344d5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LabLoader
+  catalog: {fileID: 11400000, guid: db92e412b49947d7867f96738d9a8b61, type: 2}
+  anchor: {fileID: 0}
+  sceneRobotObjects:
+  - {fileID: 1486915853}
+  - {fileID: 2225032429376532903}
+  - {fileID: 463351079}
+  - {fileID: 2075086986}
+  - {fileID: 450635133744678705}
+--- !u!4 &984196470
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 984196468}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &2225032429376532903 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 7444558860215050317, guid: ddc6c6edf5ef12c4aad7a38c57e732b0,
+    type: 3}
+  m_PrefabInstance: {fileID: 2225032429376532901}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
+  - {fileID: 984196470}
   - {fileID: 903230448}
   - {fileID: 1431351506}
   - {fileID: 1740465543}
