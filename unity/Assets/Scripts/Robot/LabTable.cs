@@ -79,6 +79,10 @@ public class LabTable : MonoBehaviour
     [ContextMenu("Rebuild")]
     public void Build()
     {
+        // A prefab asset on disk (e.g. a lab prefab being imported) is in no scene: the generated
+        // objects could not be parented to it and would land in the open scene instead.
+        if (!gameObject.scene.IsValid()) return;
+
         var old = transform.Find(GeneratedName);
         if (old != null)
         {

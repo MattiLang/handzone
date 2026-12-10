@@ -26,4 +26,4 @@ MonoBehaviour:
   offerRealRobot: 1
   offerTutorial: 0
   offerExercises: 0
-  labPrefab: {fileID: 0}
+  labPrefab: {fileID: 3472382236058273604, guid: 6666c7e9ec75422587126ab0a25b5cc6, type: 3}
