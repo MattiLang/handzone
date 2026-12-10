@@ -14,6 +14,8 @@ export type RobotInfo = {
 	name: string
 	/** The address of the robot */
 	address: string
+	/** The robot model, the same string as RobotDescription.model (e.g. universal_robots_ur, franka_research_3) */
+	model?: string
 }
 
 /** Information about a robot session */
@@ -22,6 +24,8 @@ export type RobotSession = {
 	name: string
 	/** The address of the robot */
 	address: string
+	/** The robot model, the same string as RobotDescription.model (e.g. universal_robots_ur, franka_research_3) */
+	model?: string
 	/** The session type */
 	type: SessionType
 	/** The names of users in the session */
@@ -34,4 +38,22 @@ export type JoinSessionOut = {
 	robot: RobotInfo
 	/** The token needed to join the session. */
 	token: string
+}
+/** An approved booking of a real robot for the user, running now or starting soon */
+export type Booking = {
+	/** The name of the robot, to pass to `real` */
+	robot: string
+	/** The robot model, the same string as RobotDescription.model */
+	model?: string
+	/** Whether `real` can join it now: the session has started and the robot is connected and activated by a teacher */
+	available: boolean
+	/** When the session starts (ISO 8601, UTC) */
+	start: string
+	/** When the session ends (ISO 8601, UTC) */
+	end: string
+}
+
+/** The user's approved bookings of real robots that are running now or start within 15 minutes */
+export type BookingsOut = {
+	bookings: Booking[]
 }

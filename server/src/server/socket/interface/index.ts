@@ -27,7 +27,7 @@ import type { InternalsClientToServer } from './internals'
 import type { RealtimeServerToClient } from './realtime'
 import type { RobotClientToServer, RobotServerToClient } from './robot'
 import type { RobotConnection, RobotInfo } from '@/server/robot/connection'
-import type { SessionsOut, JoinSessionOut, SessionType } from '@/types/Socket/Index'
+import type { SessionsOut, JoinSessionOut, SessionType, BookingsOut } from '@/types/Socket/Index'
 import type { User } from '@prisma/client'
 
 export type CallbackFn<T> = {
@@ -50,7 +50,10 @@ export interface ClientToServerEvents {
 	/** Join a real robot in an approved session; name the robot when sessions for several are approved */
 	real: (robotOrCallback: string | null | CallbackFn<JoinSessionOut>, callback?: CallbackFn<JoinSessionOut>) => void
 	virtual: (type: SessionType, callback: CallbackFn<JoinSessionOut>) => void
+	/** Join a session by robot name: any virtual robot, or a real robot the user has an approved session for now */
 	join: (address: string, callback: CallbackFn<JoinSessionOut>) => void
+	/** The user's approved bookings of real robots, running now or starting within 15 minutes */
+	bookings: (callback: CallbackFn<BookingsOut>) => void
 	namespace: (callback: CallbackFn<JoinSessionOut>) => void
 	achievement: () => void
 	afk: () => void
