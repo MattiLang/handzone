@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 96b7348eee8347fc8318ca6769b49131, type: 3}
+  m_Name: FR3Lab
+  m_EditorClassIdentifier: 
+  id: fr3
+  displayName: Franka Research 3 lab
+  description: Work with the Franka Research 3, a 7-axis arm with a two-finger gripper. Plan
+    moves with a ghost target before the robot executes them.
+  thumbnail: {fileID: 0}
+  robotModel: franka_research_3
+  virtualRobot: fr3
+  realRobots:
+  - fr3-lab
+  - fr3-rehearsal
+  offerVirtualRobot: 1
+  offerRealRobot: 1
+  offerTutorial: 0
+  offerExercises: 0
+  labPrefab: {fileID: 0}
