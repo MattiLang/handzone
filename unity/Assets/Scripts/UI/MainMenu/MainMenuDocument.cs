@@ -19,6 +19,8 @@
 
 #region
 
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -26,17 +28,32 @@ using UnityEngine.UIElements;
 
 /// <summary>
 /// Manages the UI elements of the main menu, including button interactions and menu navigation.
+/// The student first chooses a lab (see <see cref="LabCatalog"/>); the menu then only offers that lab's choices.
 /// </summary>
 public class MainMenuDocument : MonoBehaviour
 {
     public UIDocument mainmenuDocument;
 
+    [Tooltip("The labs the student can choose from. With one lab, it is chosen without asking.")]
+    public LabCatalog labCatalog;
+
+    private Label _title;
+    private VisualElement _labPanel;
+    private VisualElement _labList;
+    private VisualElement _menuPanel;
+    private Label _trainingLabel;
+    private VisualElement _trainingButtons;
+    private Label _statusLabel;
+
     private Button _tutorialButton;
     private Button _exercisesButton;
     private Button _virtualRobotButton;
     private Button _realRobotButton;
+    private Button _changeLabButton;
     private Button _optionsButton;
     private Button _quitButton;
+
+    private bool _joining;
 
     /// <summary>
     /// Called when the script instance is being loaded.
@@ -53,15 +70,27 @@ public class MainMenuDocument : MonoBehaviour
     /// </summary>
     private void OnEnable()
     {
-        _tutorialButton = mainmenuDocument.rootVisualElement.Q<Button>("TutorialButton");
-        _exercisesButton = mainmenuDocument.rootVisualElement.Q<Button>("ExercisesButton");
-        _virtualRobotButton = mainmenuDocument.rootVisualElement.Q<Button>("VirtualRobotButton");
-        _realRobotButton = mainmenuDocument.rootVisualElement.Q<Button>("RealRobotButton");
-        _optionsButton = mainmenuDocument.rootVisualElement.Q<Button>("OptionsButton");
-        _quitButton = mainmenuDocument.rootVisualElement.Q<Button>("QuitButton");
+        var root = mainmenuDocument.rootVisualElement;
+        _title = root.Q<Label>("Title");
+        _labPanel = root.Q<VisualElement>("LabPanel");
+        _labList = root.Q<VisualElement>("LabList");
+        _menuPanel = root.Q<VisualElement>("MenuPanel");
+        _trainingLabel = root.Q<Label>("Education");
+        _trainingButtons = root.Q<VisualElement>("TrainingButtons");
+        _statusLabel = root.Q<Label>("StatusLabel");
+
+        _tutorialButton = root.Q<Button>("TutorialButton");
+        _exercisesButton = root.Q<Button>("ExercisesButton");
+        _virtualRobotButton = root.Q<Button>("VirtualRobotButton");
+        _realRobotButton = root.Q<Button>("RealRobotButton");
+        _changeLabButton = root.Q<Button>("ChangeLabButton");
+        _optionsButton = root.Q<Button>("OptionsButton");
+        _quitButton = root.Q<Button>("QuitButton");
 
         if (_tutorialButton == null || _exercisesButton == null || _virtualRobotButton == null ||
-            _realRobotButton == null || _optionsButton == null || _quitButton == null)
+            _realRobotButton == null || _optionsButton == null || _quitButton == null ||
+            _title == null || _labPanel == null || _labList == null || _menuPanel == null ||
+            _trainingLabel == null || _trainingButtons == null || _statusLabel == null || _changeLabButton == null)
         {
             Debug.LogError("MainMenuDocument: One or more UI elements are not found.");
             return;
@@ -73,11 +102,111 @@ public class MainMenuDocument : MonoBehaviour
         _optionsButton.SetEnabled(false);
         _optionsButton.focusable = false;
 
+        // OnEnable runs each time the menu is shown: subscribe once per showing, unsubscribe in OnDisable.
         _tutorialButton.clicked += OnTutorialButtonClicked;
         _exercisesButton.clicked += OnExercisesButtonClicked;
         _virtualRobotButton.clicked += OnVirtualRobotButtonClicked;
         _realRobotButton.clicked += OnRealRobotButtonClicked;
+        _changeLabButton.clicked += OnChangeLabButtonClicked;
         _quitButton.clicked += OnQuitButtonClicked;
+
+        Refresh();
+    }
+
+    private void OnDisable()
+    {
+        if (_tutorialButton == null) return;
+        _tutorialButton.clicked -= OnTutorialButtonClicked;
+        _exercisesButton.clicked -= OnExercisesButtonClicked;
+        _virtualRobotButton.clicked -= OnVirtualRobotButtonClicked;
+        _realRobotButton.clicked -= OnRealRobotButtonClicked;
+        if (_changeLabButton != null) _changeLabButton.clicked -= OnChangeLabButtonClicked;
+        _quitButton.clicked -= OnQuitButtonClicked;
+    }
+
+    private List<LabDefinition> Labs => labCatalog != null ? labCatalog.Labs.ToList() : new List<LabDefinition>();
+
+    /// <summary>Shows the lab choice when no lab is chosen yet, else the chosen lab's menu.</summary>
+    private void Refresh()
+    {
+        if (_labPanel == null) return;
+
+        var client = GlobalClient.Instance;
+        var labs = Labs;
+        if (client != null && client.SelectedLab == null && labs.Count == 1) client.SelectLab(labs[0]);
+        var lab = client != null ? client.SelectedLab : null;
+
+        if (labCatalog == null)
+            Debug.LogWarning("MainMenuDocument: no lab catalog set; showing every choice.");
+
+        var choosing = labCatalog != null && lab == null;
+        _labPanel.style.display = choosing ? DisplayStyle.Flex : DisplayStyle.None;
+        _menuPanel.style.display = choosing ? DisplayStyle.None : DisplayStyle.Flex;
+        _changeLabButton.style.display = !choosing && labs.Count > 1 ? DisplayStyle.Flex : DisplayStyle.None;
+        _title.text = choosing ? "Choose a lab" : lab != null ? lab.displayName : "Main Menu";
+        SetStatus(null);
+
+        if (choosing)
+        {
+            BuildLabList(labs);
+            return;
+        }
+
+        var tutorial = lab == null || lab.offerTutorial;
+        var exercises = lab == null || lab.offerExercises;
+        Show(_tutorialButton, tutorial);
+        Show(_exercisesButton, exercises);
+        Show(_trainingLabel, tutorial || exercises);
+        Show(_trainingButtons, tutorial || exercises);
+        Show(_virtualRobotButton, lab == null || lab.offerVirtualRobot);
+        Show(_realRobotButton, lab == null || lab.offerRealRobot);
+    }
+
+    private void BuildLabList(List<LabDefinition> labs)
+    {
+        _labList.Clear();
+        foreach (var lab in labs)
+        {
+            var chosen = lab;
+            var button = new Button(() => OnLabChosen(chosen)) { text = lab.displayName, tooltip = lab.description };
+            button.AddToClassList("button");
+            button.AddToClassList("button-secondary");
+            _labList.Add(button);
+
+            if (string.IsNullOrEmpty(lab.description)) continue;
+            var description = new Label(lab.description);
+            description.AddToClassList("text");
+            description.style.fontSize = 24;
+            description.style.whiteSpace = WhiteSpace.Normal;
+            description.style.color = new Color(126 / 255f, 126 / 255f, 126 / 255f);
+            description.style.marginLeft = 8;
+            description.style.marginRight = 14;
+            description.style.marginBottom = 14;
+            _labList.Add(description);
+        }
+    }
+
+    private static void Show(VisualElement element, bool visible)
+    {
+        element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+    }
+
+    private void SetStatus(string text)
+    {
+        _statusLabel.text = text ?? "";
+        Show(_statusLabel, !string.IsNullOrEmpty(text));
+    }
+
+    private void OnLabChosen(LabDefinition lab)
+    {
+        GlobalClient.Instance.SelectLab(lab);
+        Refresh();
+    }
+
+    private void OnChangeLabButtonClicked()
+    {
+        GlobalClient.Instance.SelectLab(null);
+        Refresh();
     }
 
     /// <summary>
@@ -97,11 +226,35 @@ public class MainMenuDocument : MonoBehaviour
     }
 
     /// <summary>
-    /// Handles the click event for the virtual robot button.
+    /// Handles the click event for the virtual robot button. A lab with its own simulated robot
+    /// (e.g. fr3) joins it directly; otherwise the server's virtual sessions are listed.
     /// </summary>
     private void OnVirtualRobotButtonClicked()
     {
-        MenuController.Instance.ChangeMenu(MenuName.VirtualRobot);
+        var lab = GlobalClient.Instance != null ? GlobalClient.Instance.SelectedLab : null;
+        if (lab == null || lab.UsesServerVirtualSession)
+            MenuController.Instance.ChangeMenu(MenuName.VirtualRobot);
+        else
+            JoinLabVirtualRobot(lab);
+    }
+
+    private async void JoinLabVirtualRobot(LabDefinition lab)
+    {
+        if (_joining) return;
+        _joining = true;
+        SetStatus($"Requesting {lab.virtualRobot}...");
+        var success = await GlobalClient.Instance.RequestRealSession(lab.virtualRobot);
+        _joining = false;
+
+        if (!success)
+        {
+            SetStatus(GlobalClient.Instance.LastRealSessionError ?? $"Could not join {lab.virtualRobot}.");
+            return;
+        }
+
+        SetStatus("Joining...");
+        StartCoroutine(Utility.LoadSceneCoroutine("Scenes/Session"));
+        MenuController.Instance.HideMenu();
     }
 
     /// <summary>

@@ -30,10 +30,11 @@ using UnityEngine;
 /// Puts the joined session's lab into the Session scene.
 ///
 /// The lab comes from the robot the session was joined on (GlobalClient.Session.Robot.Name),
-/// looked up in the <see cref="LabCatalog"/>. A lab with a prefab is placed at the anchor and
+/// looked up in the <see cref="LabCatalog"/>, else from the lab chosen in the main menu
+/// (GlobalClient.SelectedLab). A lab with a prefab is placed at the anchor and
 /// the scene's own robot (the UR and its props, listed in <see cref="sceneRobotObjects"/>) is
-/// switched off. A lab without a prefab keeps the scene's robot. When the robot is not in the
-/// catalog (e.g. joined by address), the lab is chosen once robot:description gives the model.
+/// switched off. A lab without a prefab keeps the scene's robot. When neither gives a lab
+/// (e.g. joined by address), the lab is chosen once robot:description gives the model.
 /// When robot:description reports a different model than the lab expects, that is logged as an
 /// error and raised as <see cref="OnModelMismatch"/>: the wrong twin must never look right.
 /// </summary>
@@ -74,8 +75,11 @@ public class LabLoader : MonoBehaviour
             return;
         }
 
-        var robotName = GlobalClient.Instance != null ? GlobalClient.Instance.Session?.Robot?.Name : null;
-        var lab = catalog.FindByRobot(robotName);
+        var client = GlobalClient.Instance;
+        var robotName = client != null ? client.Session?.Robot?.Name : null;
+        // The robot decides; the lab chosen in the menu covers robots the catalog does not name
+        // (e.g. the server's own virtual UR sessions, whose names are generated).
+        var lab = catalog.FindByRobot(robotName) ?? (client != null ? client.SelectedLab : null);
         if (lab != null) Load(lab);
         else Debug.Log($"LabLoader: robot '{robotName}' is not in the lab catalog; waiting for robot:description.");
     }

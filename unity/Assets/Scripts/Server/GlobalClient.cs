@@ -84,6 +84,22 @@ public class GlobalClient : MonoBehaviour
     /// </summary>
     public SessionsOut Sessions { get; private set; }
 
+    /// <summary>
+    /// The lab the student chose in the main menu; null until one is chosen. The main menu only offers
+    /// this lab's choices, and the Session scene loads this lab when the joined robot is not in the catalog.
+    /// </summary>
+    public LabDefinition SelectedLab { get; private set; }
+
+    /// <summary>Raised when <see cref="SelectedLab"/> changes.</summary>
+    public event Action<LabDefinition> OnLabSelected;
+
+    /// <summary>Chooses the lab to work in (null: none, back to the lab choice).</summary>
+    public void SelectLab(LabDefinition lab)
+    {
+        SelectedLab = lab;
+        OnLabSelected?.Invoke(lab);
+    }
+
     private SocketIOClient.SocketIO _client;
 
     // Connection lifecycle events
@@ -292,10 +308,11 @@ public class GlobalClient : MonoBehaviour
         {
             var success = response.GetValue<bool>();
             LastRealSessionError = success ? null : response.GetValue<string>(1);
+            // Set before the task completes, so the caller can read which robot it got.
+            if (success) Session = response.GetValue<JoinSessionOut>(1);
             if (success)
                 UnityMainThreadDispatcher.Instance().Enqueue(() =>
                 {
-                    Session = response.GetValue<JoinSessionOut>(1);
                     OnSessionJoin?.Invoke(Session.Robot.Name);
                     Debug.Log("Real session available: " + Session.Robot.Name);
                 });

@@ -3226,6 +3226,12 @@ PrefabInstance:
       propertyPath: m_Target
       value: 
       objectReference: {fileID: 836359353}
+    - target: {fileID: 7194456942108839029, guid: aef0bf9a9fa69c84e81b9eb336c9fd3a,
+        type: 3}
+      propertyPath: labCatalog
+      value: 
+      objectReference: {fileID: 11400000, guid: db92e412b49947d7867f96738d9a8b61,
+        type: 2}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []

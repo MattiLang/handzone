@@ -154,14 +154,30 @@ public class RealRobotMenuDocument : MonoBehaviour
             var choice = ChooseRobot.Match(error);
             if (choice.Success)
             {
-                _statusLabel.text = "You have approved sessions for several robots. Choose one:";
-                foreach (var name in choice.Groups[1].Value.Split(',').Select(n => n.Trim()).Where(n => n.Length > 0))
-                    AddRobotButton(name);
+                // Only the chosen lab's robots: another lab's booking is joined from that lab.
+                var lab = GlobalClient.Instance.SelectedLab;
+                var names = choice.Groups[1].Value.Split(',').Select(n => n.Trim())
+                    .Where(n => n.Length > 0 && (lab == null || lab.HasRobot(n))).ToList();
+                if (names.Count == 0)
+                {
+                    _statusLabel.text = $"None of your approved sessions is for a robot in the {lab.displayName}.";
+                }
+                else
+                {
+                    _statusLabel.text = "You have approved sessions for several robots. Choose one:";
+                    foreach (var name in names) AddRobotButton(name);
+                }
             }
             else
             {
                 _statusLabel.text = error;
             }
+        }
+        // The server picked a robot of another lab: that session is joined from that lab.
+        else if (GlobalClient.Instance.SelectedLab is { } lab && !lab.HasRobot(GlobalClient.Instance.Session?.Robot?.Name))
+        {
+            _statusLabel.text = $"Your approved session is for {GlobalClient.Instance.Session?.Robot?.Name}, " +
+                                $"which is not in the {lab.displayName}. Choose its lab to join it.";
         }
         // If the request was successful, load the session scene
         else
