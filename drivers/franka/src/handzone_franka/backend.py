@@ -54,7 +54,6 @@ _MODES = {
 class Snapshot:
     q: np.ndarray
     dq: np.ndarray
-    tcp: np.ndarray  # 4x4, base frame
     elbow: float
     robot_mode: str
     has_errors: bool
@@ -82,7 +81,7 @@ class FrankyBackend:
                                   default_torque_threshold=torque_threshold,
                                   default_force_threshold=force_threshold)
         # franky defaults to Panda limits, which exceed the FR3 rectangular limits.
-        for limit, fr3_value in ((self.robot.joint_velocity_limit, fr3.DQ_MAX),
+        for limit, fr3_value in ((self.robot.joint_velocity_limit, fr3.DQ_PLAN),
                                  (self.robot.joint_acceleration_limit, fr3.DDQ_MAX),
                                  (self.robot.joint_jerk_limit, fr3.DDDQ_MAX)):
             limit.set(np.minimum(fr3_value, limit.max))
@@ -100,7 +99,7 @@ class FrankyBackend:
         s = self.robot.state
         has_errors = self.robot.has_errors
         return Snapshot(
-            q=np.array(s.q), dq=np.array(s.dq), tcp=np.array(s.O_T_EE.matrix),
+            q=np.array(s.q), dq=np.array(s.dq),
             elbow=float(s.elbow.joint_3_pos),
             robot_mode=_MODES.get(s.robot_mode, "error"),
             # Note: bool(state.current_errors) is True even when empty; use has_errors.

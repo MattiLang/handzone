@@ -157,6 +157,7 @@ def scenario(fn):
 async def test_description_and_state_stream(c: Client):
     d = c.description
     assert d["model"] == "franka_research_3" and d["session_kind"] == "simulated" and d["dof"] == 7
+    assert d["rehearsal"] is False
     assert {"move.pose", "jog.joint", "gripper", "elbow"} <= set(d["capabilities"])
     assert np.all(np.array(d["limits"]["q_max"]) < fr3.Q_MAX)
     first = c.state["seq"]
@@ -219,6 +220,27 @@ async def test_linear_move_stays_on_its_line(c: Client):
     result = await c.final(command_id)
     assert result["status"] == "succeeded", result
     assert deviation < 0.005
+
+
+@scenario
+async def test_state_tcp_matches_its_joints_while_moving(c: Client):
+    # franky-sim reports O_T_EE for the commanded joints, ~100 ms ahead of the measured q;
+    # clients that pose a model from q and compare it with the TCP need both from one sample.
+    assert (await c.move({"kind": "joints", "q": list(READY)}, speed=1.0))["status"] == "succeeded"
+    await c.settle()
+    target = READY.copy()
+    target[0] += 0.3
+    command_id = await c.send({"type": "move", "speed": 0.5, "target": {"kind": "joints", "q": list(target)}})
+    worst, moving = 0.0, 0
+    while not any(r["status"] in FINAL for r in c.results(command_id)):
+        s = c.state
+        if abs(s["dq"][0]) > 0.05:
+            moving += 1
+            worst = max(worst, float(np.linalg.norm(fr3.forward(np.array(s["q"]))[:3, 3] - s["tcp_position"])))
+        await asyncio.sleep(0.02)
+    assert (await c.final(command_id))["status"] == "succeeded"
+    assert moving > 5
+    assert worst < 1e-6
 
 
 @scenario
@@ -424,22 +446,55 @@ async def test_state_stream_keeps_its_rate_while_gripper_reads_block(c: Client):
 
 
 @scenario
-async def test_commanded_joint_speed_respects_scaled_limits(c: Client):
-    """Commanded (dq_d) speeds stay within FR3 limits x session factor x speed.
+async def test_joint_speed_stays_under_the_stated_cap(c: Client):
+    """Commanded (dq_d) and measured (dq) speeds stay under FR3 DQ_MAX x session factor x speed.
 
-    The measured dq may briefly exceed them while the controller tracks the
-    trajectory; that is expected and is what the runtime monitor sees.
+    franky executes its plan up to ~6 % fast in franky-sim (randomly, run to run) and the
+    simulated arm overshoots that again while tracking, hence the planning margin.
     """
     backend = _SERVED["driver"].backend
     speed = 0.6
-    factor = _SERVED["driver"].cfg.policy.max_dynamics_factor * speed
-    peaks = np.zeros(7)
+    cap = fr3.DQ_MAX * _SERVED["driver"].cfg.policy.max_dynamics_factor * speed
+    commanded, measured = np.zeros(7), np.zeros(7)
     goal = READY + [0.5, -0.3, 0.4, 0.3, -0.5, 0.4, 0.8]
     cid = await c.send({"type": "move", "target": {"kind": "joints", "q": list(goal)}, "speed": speed})
     while not any(r["status"] in FINAL for r in c.results(cid)):
-        peaks = np.maximum(peaks, np.abs(backend.robot.state.dq_d))
+        s = backend.robot.state
+        commanded = np.maximum(commanded, np.abs(s.dq_d))
+        measured = np.maximum(measured, np.abs(s.dq))
         await asyncio.sleep(0.002)
     assert (await c.final(cid))["status"] == "succeeded"
-    limit = np.array(backend.robot.joint_velocity_limit.get()) * factor
-    assert np.all(peaks <= limit + 1e-3), f"commanded {np.round(peaks, 4)} > limit {np.round(limit, 4)}"
-    assert np.any(peaks > 0.9 * limit)  # the motion actually used its limits
+    assert np.all(commanded <= cap), f"commanded {np.round(commanded / cap, 3)} of the cap"
+    assert np.all(measured <= cap), f"measured {np.round(measured / cap, 3)} of the cap"
+    assert np.any(commanded > 0.8 * cap)  # the motion actually used its limits
+
+
+@scenario
+async def test_pose_path_preview_and_move(c: Client):
+    tcp = fr3.forward(READY)
+    orientation = list(fr3.matrix_to_quaternion(tcp[:3, :3]))
+    corners = [tcp[:3, 3] + d for d in ([0.1, 0, 0], [0.1, 0.1, 0], [0, 0.1, -0.05])]
+    target = {"kind": "pose_path", "poses": [
+        {"position": list(corners[0]), "orientation": orientation},
+        {"position": list(corners[1]), "orientation": orientation, "linear": True},
+        {"position": list(corners[2]), "orientation": orientation}]}
+    assert "move.pose_path" in c.description["capabilities"]
+    preview = await c.final(await c.send({"type": "preview", "target": target}))
+    assert preview["status"] == "succeeded", preview
+    assert len(preview["pose_q"]) == 3 and preview["pose_q"][-1] == preview["q_goal"]
+    for q in preview["pose_q"]:
+        assert q in preview["waypoints"]
+    for q, corner in zip(preview["pose_q"], corners, strict=True):
+        assert np.linalg.norm(fr3.forward(np.array(q))[:3, 3] - corner) < 1e-3
+
+    command_id = await c.send({"type": "move", "speed": 1.0, "target": target})
+    closest = [np.inf] * 3
+    while not any(r["status"] in FINAL for r in c.results(command_id)):
+        p = np.array(c.state["tcp_position"])
+        closest = [min(d, np.linalg.norm(p - corner)) for d, corner in zip(closest, corners, strict=True)]
+        await asyncio.sleep(0.01)
+    result = await c.final(command_id)
+    assert result["status"] == "succeeded", result
+    await c.settle()
+    assert np.linalg.norm(np.array(c.state["tcp_position"]) - corners[-1]) < 0.005
+    assert max(closest[:2]) < 0.01  # it went through the intermediate poses

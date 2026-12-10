@@ -48,6 +48,6 @@ async def run(driver: Driver, host: str, port: int, started: asyncio.Event | Non
         if started is not None:
             started.set()
         try:
-            await asyncio.Future()
+            await state_loop  # runs until the driver stops; raises RobotConnectionLost if the robot is lost
         finally:
             state_loop.cancel()

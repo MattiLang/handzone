@@ -21,6 +21,12 @@ from . import fr3
 from .config import Config
 
 _EPS = 1e-6
+# Motions are planned this far inside the operating range, which the runtime monitor
+# enforces: a goal on the edge would trip the monitor when the arm settles past it.
+PLAN_SLACK = 0.01  # rad
+# A joints or pose move may start this far outside the operating range (its goal is
+# inside, so every joint moves back in): recovers a robot that settled just past the edge.
+RECOVERY_TOLERANCE = 0.02  # rad
 
 
 class Rejected(Exception):
@@ -34,9 +40,10 @@ class Rejected(Exception):
 class Plan:
     """A validated arm motion."""
 
-    kind: str  # "joints" | "joint_path" | "linear"
+    kind: str  # "joints" | "joint_path" | "linear" | "pose_path"
     waypoints: list[np.ndarray]  # joint goals; for "linear" the IK-sampled path
     line: tuple[np.ndarray, np.ndarray] | None = None  # TCP start and end of a "linear" move
+    keys: list[int] | None = None  # for "pose_path": index in waypoints where each pose is reached
 
     @property
     def q_goal(self) -> np.ndarray:
@@ -46,8 +53,11 @@ class Plan:
 class Validator:
     def __init__(self, config: Config):
         self.cfg = config
+        # Operating range: enforced at runtime. Planning range: where goals and jogs may go.
         self.q_min = config.q_min
         self.q_max = config.q_max
+        self.plan_q_min = self.q_min + PLAN_SLACK
+        self.plan_q_max = self.q_max - PLAN_SLACK
         self.tcp = config.end_effector.matrix()
         ws = config.workspace
         self._box_min = np.array(ws.box_min)
@@ -78,26 +88,33 @@ class Validator:
             + [f"TCP {a} >= box min" for a in "xyz"] + [f"TCP {a} <= box max" for a in "xyz"]
         return f"{names[i]} violated by {-m[i] * 1000:.0f} mm"
 
-    def _joint_violation_text(self, q: np.ndarray) -> str | None:
+    @staticmethod
+    def _joint_violation_text(q: np.ndarray, q_min: np.ndarray, q_max: np.ndarray) -> str | None:
         parts = []
         for i in range(fr3.DOF):
-            if q[i] < self.q_min[i]:
-                parts.append(f"joint {i + 1} below range by {np.degrees(self.q_min[i] - q[i]):.1f} deg")
-            elif q[i] > self.q_max[i]:
-                parts.append(f"joint {i + 1} above range by {np.degrees(q[i] - self.q_max[i]):.1f} deg")
+            if q[i] < q_min[i]:
+                parts.append(f"joint {i + 1} below range by {np.degrees(q_min[i] - q[i]):.1f} deg")
+            elif q[i] > q_max[i]:
+                parts.append(f"joint {i + 1} above range by {np.degrees(q[i] - q_max[i]):.1f} deg")
         return "; ".join(parts) or None
 
     # --- planned motions ----------------------------------------------------
 
-    def check_start(self, q: np.ndarray) -> None:
-        text = self._joint_violation_text(q)
+    def check_start(self, q: np.ndarray, recovery: bool = False) -> None:
+        """Rejects a start outside the operating range.
+
+        With ``recovery`` (the caller then checks the goal inside the planning range)
+        up to RECOVERY_TOLERANCE outside is accepted.
+        """
+        tolerance = RECOVERY_TOLERANCE if recovery else 0.0
+        text = self._joint_violation_text(q, self.q_min - tolerance, self.q_max + tolerance)
         if text:
             raise Rejected("start_outside_joint_limits",
                            f"Robot is outside its operating range ({text}). "
                            "Jog it back or reposition it in guiding mode.")
 
     def check_joint_goal(self, q: np.ndarray) -> None:
-        text = self._joint_violation_text(q)
+        text = self._joint_violation_text(q, self.plan_q_min, self.plan_q_max)
         if text:
             raise Rejected("joint_limits", f"Target outside the operating range: {text}.")
 
@@ -114,7 +131,7 @@ class Validator:
                 raise Rejected("workspace", f"Motion leaves the allowed workspace: {violation}.")
 
     def plan_joints(self, start: np.ndarray, goals: list[np.ndarray], kind: str) -> Plan:
-        self.check_start(start)
+        self.check_start(start, recovery=True)
         previous = start
         for goal in goals:
             self.check_joint_goal(goal)
@@ -135,7 +152,7 @@ class Validator:
 
     def solve_pose(self, pose: np.ndarray, seed: np.ndarray, elbow: float | None) -> np.ndarray:
         self.check_target_position(pose[:3, 3])
-        result = fr3.inverse(pose, seed, self.q_min, self.q_max, elbow=elbow, tcp=self.tcp)
+        result = fr3.inverse(pose, seed, self.plan_q_min, self.plan_q_max, elbow=elbow, tcp=self.tcp)
         if result.q is None:
             raise Rejected("unreachable",
                            f"No joint configuration reaches this pose within the operating range "
@@ -151,14 +168,19 @@ class Validator:
         model) cannot swing the arm away from the line.
         """
         self.check_start(start)
+        path, line = self._linear_segment(start, pose, start)
+        return Plan("linear", path, line=line)
+
+    def _linear_segment(self, q_from: np.ndarray, pose: np.ndarray, start: np.ndarray):
+        """IK-sampled straight TCP line from ``q_from`` to ``pose`` at q_from's elbow."""
         self.check_target_position(pose[:3, 3])
-        frames = fr3.forward_frames(start, self.tcp)
+        frames = fr3.forward_frames(q_from, self.tcp)
         p0, r0 = frames[-1][:3, 3], frames[-1][:3, :3]
         rot = fr3.rotation_error(pose[:3, :3], r0)
         steps = max(2, int(np.ceil(max(np.linalg.norm(pose[:3, 3] - p0) / 0.01,
                                        np.linalg.norm(rot) / np.radians(2)))) + 1)
-        elbow = float(start[2])
-        path, q = [], start
+        elbow = float(q_from[2])
+        path, q = [], q_from
         for s in np.linspace(0.0, 1.0, steps)[1:]:
             target = np.eye(4)
             target[:3, :3] = _axis_angle(rot * s) @ r0
@@ -168,7 +190,38 @@ class Validator:
             if violation:
                 raise Rejected("workspace", f"Line leaves the allowed workspace: {violation}.")
             path.append(q)
-        return Plan("linear", path, line=(p0.copy(), pose[:3, 3].copy()))
+        return path, (p0.copy(), pose[:3, 3].copy())
+
+    def plan_pose_path(self, start: np.ndarray, poses: list[tuple[np.ndarray, float | None, bool]]) -> Plan:
+        """Poses reached in order, each solved from the previous one (not from ``start``).
+
+        Each entry is (pose, elbow, linear): a linear pose is reached along a straight
+        TCP line at the previous pose's elbow, any other by a joint motion whose IK is
+        seeded with the previous configuration. Every segment is checked like the
+        corresponding single move.
+        """
+        self.check_start(start, recovery=not poses[0][2])
+        path: list[np.ndarray] = []
+        keys: list[int] = []
+        q = start
+        for i, (pose, elbow, linear) in enumerate(poses, start=1):
+            try:
+                if linear:
+                    if self._joint_violation_text(q, self.q_min, self.q_max):
+                        raise Rejected("start_outside_joint_limits",
+                                       "A straight line cannot start outside the operating range.")
+                    segment, _ = self._linear_segment(q, pose, start)
+                else:
+                    goal = self.solve_pose(pose, q, elbow)
+                    self.check_joint_goal(goal)
+                    self.check_segment(q, goal, start)
+                    segment = [goal]
+            except Rejected as e:
+                raise Rejected(e.code, f"Pose {i}: {e.message}") from None
+            path.extend(segment)
+            keys.append(len(path) - 1)
+            q = path[-1]
+        return Plan("pose_path", path, keys=keys)
 
     def line_deviation(self, q: np.ndarray, line: tuple[np.ndarray, np.ndarray]) -> float:
         """Distance [m] of the TCP at ``q`` from the segment ``line``."""
@@ -186,10 +239,11 @@ class Validator:
         A joint is allowed to move if, after the command horizon plus braking
         distance, it is inside the range, or if it is moving back towards it.
         """
-        dq = np.clip(dq, -fr3.DQ_MAX * self.factor, fr3.DQ_MAX * self.factor)
+        dq = np.clip(dq, -fr3.DQ_PLAN * self.factor, fr3.DQ_PLAN * self.factor)
         q_pred = q + dq * horizon + np.sign(dq) * self._braking_distance(dq)
-        outward = ((q_pred < self.q_min) & (dq < 0)) | ((q_pred > self.q_max) & (dq > 0))
-        inward_from_outside = ((q < self.q_min) & (dq > 0)) | ((q > self.q_max) & (dq < 0))
+        lo, hi = self.plan_q_min, self.plan_q_max
+        outward = ((q_pred < lo) & (dq < 0)) | ((q_pred > hi) & (dq > 0))
+        inward_from_outside = ((q < lo) & (dq > 0)) | ((q > hi) & (dq < 0))
         dq = np.where(outward & ~inward_from_outside, 0.0, dq)
         if self._workspace_violation(q + dq * horizon + np.sign(dq) * self._braking_distance(dq), q):
             raise Rejected("workspace", "Jog would leave the allowed workspace.")
@@ -209,7 +263,7 @@ class Validator:
             twist[3:] *= policy.max_jog_angular_speed / ang
         dq = self.joint_velocity_for_twist(q, twist)
         # Scale the whole twist (keeping its direction) if a joint would exceed its velocity cap.
-        caps = fr3.DQ_MAX * self.factor
+        caps = fr3.DQ_PLAN * self.factor
         scale = min(1.0, float(np.min(caps / np.maximum(np.abs(dq), 1e-12))))
         twist, dq = twist * scale, dq * scale
         limited = self.limit_joint_jog(q, dq, horizon)

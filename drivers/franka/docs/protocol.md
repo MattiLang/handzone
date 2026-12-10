@@ -21,12 +21,12 @@ On connect the driver sends a `description`, then `state` messages at about 50 H
 
 ```json
 {"type": "description", "protocol_version": "0.1", "model": "franka_research_3",
- "session_kind": "simulated", "dof": 7, "joint_names": ["fr3_joint1", "..."],
+ "session_kind": "simulated", "rehearsal": false, "dof": 7, "joint_names": ["fr3_joint1", "..."],
  "base_frame": "fr3_link0", "tcp_frame": "fr3_hand_tcp",
  "limits": {"q_min": [...], "q_max": [...], "dq_max": [...]},
  "max_dynamics_factor": 0.5, "gripper_max_width": 0.08,
- "capabilities": ["move.joints", "move.joint_path", "move.pose", "move.linear", "preview",
-                  "jog.joint", "jog.cartesian", "elbow", "recover", "gripper"],
+ "capabilities": ["move.joints", "move.joint_path", "move.pose", "move.linear", "move.pose_path",
+                  "preview", "jog.joint", "jog.cartesian", "elbow", "recover", "gripper"],
  "epoch": 1}
 
 {"type": "state", "seq": 812, "time": 1764777625.1, "epoch": 1, "mode": "idle",
@@ -61,7 +61,7 @@ teacher pressed stop or after a reconnect.
 | type | purpose | final statuses |
 |---|---|---|
 | `move` | go to a target (below) | `succeeded`, `aborted`, `preempted` |
-| `preview` | validate + IK without moving | `succeeded` (with `q_goal`, `waypoints`) |
+| `preview` | validate + IK without moving | `succeeded` (with `q_goal`, `waypoints`; `pose_q` for a pose path) |
 | `jog` | velocity with time-to-live | `succeeded` (`code: expired`), `aborted`, `preempted` |
 | `gripper` | `home`, `open`, `move` (width), `grasp` (optional width, force) | `succeeded`, `aborted` |
 | `stop` | stop arm and gripper (always accepted) | `succeeded` |
@@ -85,6 +85,10 @@ likewise ends its command only when the arm is at rest.
 {"type": "move", "id": "m3", "epoch": 3, "target": {"kind": "pose", "position": [x, y, z],
   "orientation": [x, y, z, w], "elbow": null}}
 {"type": "move", "id": "m4", "epoch": 3, "target": {"kind": "linear", "position": [...], "orientation": [...]}}
+{"type": "move", "id": "m5", "epoch": 3, "target": {"kind": "pose_path", "poses": [
+  {"position": [...], "orientation": [...]},
+  {"position": [...], "orientation": [...], "linear": true},
+  {"position": [...], "orientation": [...], "elbow": 0.3}]}}
 ```
 
 * `joints` / `joint_path`: joint-space motion (time-optimal, jerk-limited).
@@ -99,6 +103,16 @@ likewise ends its command only when the arm is at rest.
   joint path (the TCP stays within about 1 mm of the line). If the TCP strays
   more than `max_path_deviation` (1 cm by default) the move stops with
   `path_deviation`.
+* `pose_path`: up to 50 TCP poses visited in order in one motion, slowing at
+  each pose like a joint path. Each pose's IK is seeded with the previous pose's
+  configuration (the first with the current one), so neighbouring poses keep a
+  similar arm configuration. A pose reaches its target by a joint motion (like
+  `pose`, optional `elbow`) or, with `"linear": true`, along a straight TCP line
+  from the previous pose at its elbow (like `linear`; `elbow` not allowed).
+  Every segment is checked like the corresponding single move; a rejection
+  message starts with `Pose N:`. The preview's `pose_q` gives the joint
+  configuration at each pose, and `waypoints` always contains them. The
+  `path_deviation` monitor does not cover the linear segments of a path.
 
 ### Jog (deadman)
 

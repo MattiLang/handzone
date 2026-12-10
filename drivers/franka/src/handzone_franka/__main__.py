@@ -13,7 +13,7 @@ import numpy as np
 from . import config as config_module
 from . import fr3
 from .backend import FrankyBackend
-from .driver import Driver
+from .driver import Driver, RobotConnectionLost
 from .server import run
 from .sim import simulator
 
@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = config_module.load(args.config)
     log.info("Starting %s FR3 driver (max dynamics factor %.2f, recovery %s)",
              cfg.robot.kind, cfg.policy.max_dynamics_factor, cfg.policy.recovery)
+    if cfg.robot.rehearsal:
+        log.warning("REHEARSAL: simulated robot; clients are asked to treat it as a physical session")
 
     with contextlib.ExitStack() as stack:
         host = stack.enter_context(simulator(args.render)) if cfg.robot.host == "sim" else cfg.robot.host
@@ -62,6 +64,9 @@ def main(argv: list[str] | None = None) -> int:
             asyncio.run(run(Driver(cfg, backend), cfg.server.host, cfg.server.port))
         except KeyboardInterrupt:
             log.info("Shutting down")
+        except RobotConnectionLost as e:
+            log.critical("Lost the robot (%s). Driver stopped; check Desk (errors, FCI), then restart it.", e)
+            return 2
     return 0
 
 

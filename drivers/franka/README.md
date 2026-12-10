@@ -83,6 +83,20 @@ uv run python examples/demo.py
    Desk differs from `[end_effector]`.
 4. Note that connecting **is not read-only**: the driver sets collision
    thresholds (`[collision]`) on startup and logs them.
+5. If the robot's state cannot be read for 1 s (FCI deactivated, controller
+   restarted, cable), the driver logs a CRITICAL message and exits with code 2.
+   Check Desk, then start it again.
+
+### Rehearsal
+
+To try a physical session without the robot, copy the physical config to
+`config/local/rehearsal.toml` and change `[robot]` to `kind = "simulated"`,
+`host = "sim"`, `rehearsal = true` (and give it its own `[server] port`). The
+embedded simulator then runs under the physical policy, workspace and table.
+The description keeps `session_kind: "simulated"` (so the HANDZONe server's
+development login keeps working) and adds `rehearsal: true`, which clients
+treat like a physical session. The driver logs a REHEARSAL warning, and
+refuses `rehearsal` with a real robot or with automatic recovery.
 
 ## Layout
 

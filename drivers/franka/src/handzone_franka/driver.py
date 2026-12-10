@@ -39,6 +39,7 @@ from .protocol import (
     JointsTarget,
     LinearTarget,
     Move,
+    PosePathTarget,
     PoseTarget,
     Preview,
     Recover,
@@ -76,6 +77,11 @@ _STOP_MESSAGES = {
 _GRIPPER_STATE_PERIOD_S = 0.2
 _LATE_TICK_FACTOR = 3.0      # warn when ticks are this many periods apart
 _LATE_LOG_INTERVAL_S = 5.0
+_ROBOT_LOST_S = 1.0          # robot state unreadable this long: the connection is lost, the driver exits
+
+
+class RobotConnectionLost(RuntimeError):
+    """The robot's state could not be read for _ROBOT_LOST_S (e.g. FCI ended or the controller restarted)."""
 
 
 class Driver:
@@ -116,13 +122,13 @@ class Driver:
         await self._stop(code="client_disconnected")
 
     def description(self) -> Description:
-        caps = ["move.joints", "move.joint_path", "move.pose", "move.linear", "preview",
+        caps = ["move.joints", "move.joint_path", "move.pose", "move.linear", "move.pose_path", "preview",
                 "jog.joint", "jog.cartesian", "elbow", "recover"]
         if self.backend.gripper is not None:
             caps.append("gripper")
         return Description(
-            session_kind=self.cfg.robot.kind, joint_names=JOINT_NAMES,
-            limits=JointLimits(q_min=list(self.validator.q_min), q_max=list(self.validator.q_max),
+            session_kind=self.cfg.robot.kind, rehearsal=self.cfg.robot.rehearsal, joint_names=JOINT_NAMES,
+            limits=JointLimits(q_min=list(self.validator.plan_q_min), q_max=list(self.validator.plan_q_max),
                                dq_max=list(fr3.DQ_MAX)),
             max_dynamics_factor=self.cfg.policy.max_dynamics_factor,
             gripper_max_width=self.backend.gripper_max_width, capabilities=caps, epoch=self.epoch)
@@ -173,22 +179,27 @@ class Driver:
             case JointPathTarget():
                 return v.plan_joints(q, [np.array(w) for w in target.waypoints], "joint_path")
             case PoseTarget():
-                v.check_start(q)
+                v.check_start(q, recovery=True)  # plan_joints checks the goal
                 pose = fr3.pose_matrix(target.position, target.orientation)
                 goal = v.solve_pose(pose, q, target.elbow)
                 return v.plan_joints(q, [goal], "joints")
             case LinearTarget():
                 return v.plan_linear(q, fr3.pose_matrix(target.position, target.orientation))
+            case PosePathTarget():
+                return v.plan_pose_path(q, [(fr3.pose_matrix(p.position, p.orientation), p.elbow, p.linear)
+                                            for p in target.poses])
         raise AssertionError(target)
 
     async def _preview(self, request: Preview) -> None:
         snap = await self._run(self._io_pool, self.backend.read)
         plan = await self._run(None, self._plan, snap.q, request.target)
-        waypoints = plan.waypoints[:: max(1, len(plan.waypoints) // _PREVIEW_MAX_WAYPOINTS)]
-        if waypoints[-1] is not plan.q_goal:
-            waypoints.append(plan.q_goal)
+        # Thin out for display, always keeping each pose of a pose path and the goal.
+        step = max(1, len(plan.waypoints) // _PREVIEW_MAX_WAYPOINTS)
+        keep = set(range(0, len(plan.waypoints), step)) | set(plan.keys or []) | {len(plan.waypoints) - 1}
+        waypoints = [plan.waypoints[i] for i in sorted(keep)]
+        pose_q = [list(plan.waypoints[i]) for i in plan.keys] if plan.keys is not None else None
         await self._result(request.id, "succeeded", q_goal=list(plan.q_goal),
-                           waypoints=[list(w) for w in waypoints])
+                           waypoints=[list(w) for w in waypoints], pose_q=pose_q)
 
     async def _move(self, request: Move) -> None:
         self._check_epoch(request.epoch)
@@ -332,6 +343,7 @@ class Driver:
         next_tick = time.monotonic()
         last_start: float | None = None
         late, late_max, late_logged = 0, 0.0, 0.0
+        failing_since: float | None = None
         try:
             while True:
                 start = time.monotonic()
@@ -347,8 +359,15 @@ class Driver:
                 last_start = start
                 try:
                     await self._tick()
-                except Exception:
-                    log.exception("State loop iteration failed")
+                    failing_since = None
+                except Exception as e:
+                    if failing_since is None:
+                        failing_since = start
+                        log.exception("State loop iteration failed")
+                    if start - failing_since >= _ROBOT_LOST_S:
+                        # Without state there is no monitoring: don't pretend to be a working driver.
+                        raise RobotConnectionLost(
+                            f"robot state unreadable for {start - failing_since:.1f} s: {e}") from e
                 next_tick = max(next_tick + period, time.monotonic())
                 await asyncio.sleep(next_tick - time.monotonic())
         finally:
@@ -387,7 +406,8 @@ class Driver:
 
         active = self._active
         if active is not None and active.dispatched and active.stopping is None:
-            violation, code = self.validator.monitor(snap.q, snap.dq), None
+            # A finished motion is finished: settling around its goal is not a violation.
+            violation, code = (self.validator.monitor(snap.q, snap.dq) if status.running else None), None
             if violation:
                 code = "joint_limits" if violation.startswith("joint") else "workspace"
             elif active.line is not None:
@@ -421,10 +441,13 @@ class Driver:
         else:
             mode = snap.robot_mode if snap.robot_mode in ("guiding", "user_stopped") else "idle"
         grip = self._gripper_state
+        # From the measured q, not O_T_EE: franky-sim reports O_T_EE for the commanded joints,
+        # ahead of q while moving. On the robot both agree (startup checks F_T_EE against ours).
+        tcp = fr3.forward(snap.q, self.validator.tcp)
         return State(
             seq=self._seq, time=time.time(), epoch=self.epoch, mode=mode,
-            q=list(snap.q), dq=list(snap.dq), tcp_position=list(snap.tcp[:3, 3]),
-            tcp_orientation=list(fr3.matrix_to_quaternion(snap.tcp[:3, :3])), elbow=snap.elbow,
+            q=list(snap.q), dq=list(snap.dq), tcp_position=list(tcp[:3, 3]),
+            tcp_orientation=list(fr3.matrix_to_quaternion(tcp[:3, :3])), elbow=snap.elbow,
             gripper_width=None if grip is None else grip.width,
             gripper_grasped=None if grip is None else grip.grasped,
             active_command=None if self._active is None else self._active.id,

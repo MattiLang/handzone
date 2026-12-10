@@ -110,7 +110,7 @@ def test_unreachable_pose_is_rejected(v):
 
 def test_joint_jog_is_clamped_to_the_dynamics_factor(v):
     dq = v.limit_joint_jog(READY, np.full(7, 10.0), horizon=0.2)
-    assert np.allclose(dq, fr3.DQ_MAX * v.factor)
+    assert np.allclose(dq, fr3.DQ_PLAN * v.factor)
 
 
 def test_joint_jog_stops_short_of_the_limit_but_may_leave_it(v):
@@ -138,7 +138,7 @@ def test_cartesian_jog_is_scaled_not_rejected_when_a_joint_is_too_fast(v):
     twist = v.limit_cartesian_jog(READY, np.array([1.0, 0, 0, 0, 0, 0]), 0.2)
     assert twist[0] > 0 and np.allclose(twist[1:], 0, atol=1e-12)
     dq = v.joint_velocity_for_twist(READY, twist)
-    assert np.all(np.abs(dq) <= fr3.DQ_MAX * v.factor + 1e-9)
+    assert np.all(np.abs(dq) <= fr3.DQ_PLAN * v.factor + 1e-9)
 
 
 def test_cartesian_jog_towards_the_table_is_rejected_near_it(v, recorded_poses):
@@ -154,3 +154,84 @@ def test_runtime_monitor_flags_only_worsening_violations(v):
     assert "joint 4" in v.monitor(outside, np.array([0, 0, 0, -0.2, 0, 0, 0]))
     assert v.monitor(outside, np.array([0, 0, 0, 0.2, 0, 0, 0])) is None
     assert v.monitor(READY, np.full(7, 0.1)) is None
+
+
+def test_goals_keep_a_slack_inside_the_operating_range(v):
+    # A goal on the edge the runtime monitor enforces would trip it when the arm settles.
+    edge = READY.copy()
+    edge[4] = v.q_min[4]
+    with pytest.raises(Rejected) as e:
+        v.plan_joints(READY, [edge], "joints")
+    assert e.value.code == "joint_limits"
+    edge[4] = v.plan_q_min[4]
+    v.plan_joints(READY, [edge], "joints")
+
+
+def test_ik_goals_stay_inside_the_planning_range(v):
+    # Start with joint 5 parked on its edge, as left by the move that tripped the monitor.
+    start = np.array([-0.545, 1.030, 0.777, -0.899, 2.488, 1.484, -1.997])
+    pose = fr3.pose_matrix([0.804, -0.032, 0.599], [0.119, 0.500, 0.069, 0.855])
+    q = v.solve_pose(pose, start, None)
+    assert np.all(q >= v.plan_q_min - 1e-9) and np.all(q <= v.plan_q_max + 1e-9)
+
+
+def test_robot_just_outside_its_range_can_be_moved_back_in(v):
+    start = READY.copy()
+    start[4] = v.q_min[4] - 0.005  # settled just past the edge
+    assert np.allclose(v.plan_joints(start, [READY], "joints").q_goal, READY)
+    v.solve_pose(fr3.forward(READY, v.tcp), start, None)
+    with pytest.raises(Rejected) as e:  # a straight line keeps the start's elbow: no recovery
+        v.plan_linear(start, fr3.forward(READY, v.tcp))
+    assert e.value.code == "start_outside_joint_limits"
+
+
+def _square(v):
+    """A 10 cm square in a horizontal plane in front of READY, back to the start pose."""
+    tcp = fr3.forward(READY, v.tcp)
+    corners = [[0.1, 0, 0], [0.1, 0.1, 0], [0, 0.1, 0], [0, 0, 0]]
+    poses = []
+    for c in corners:
+        pose = tcp.copy()
+        pose[:3, 3] += c
+        poses.append(pose)
+    return poses
+
+
+def test_pose_path_chains_ik_from_pose_to_pose(v):
+    poses = _square(v)
+    plan = v.plan_pose_path(READY, [(p, None, False) for p in poses])
+    assert plan.kind == "pose_path" and plan.keys == [0, 1, 2, 3]
+    for key, pose in zip(plan.keys, poses, strict=True):
+        assert np.allclose(fr3.forward(plan.waypoints[key], v.tcp), pose, atol=1e-4)
+    # Back at the start pose, solved from its neighbour: the arm returns to its start configuration.
+    assert np.max(np.abs(plan.q_goal - READY)) < 0.05
+
+
+def test_pose_path_linear_segments_stay_on_their_lines(v):
+    poses = _square(v)
+    plan = v.plan_pose_path(READY, [(p, None, True) for p in poses])
+    assert len(plan.waypoints) > 4 * 5 and len(plan.keys) == 4
+    previous = fr3.forward(READY, v.tcp)[:3, 3]
+    for key, pose in zip(plan.keys, poses, strict=True):
+        a, b = previous, pose[:3, 3]
+        segment = plan.waypoints[:key + 1] if key == plan.keys[0] else \
+            plan.waypoints[plan.keys[plan.keys.index(key) - 1] + 1:key + 1]
+        assert max(v.line_deviation(q, (a, b)) for q in segment) < 1e-3
+        previous = b
+
+
+def test_pose_path_names_the_pose_it_cannot_reach(v):
+    poses = _square(v)
+    far = poses[0].copy()
+    far[:3, 3] = [0.85, 0.8, 1.1]  # inside the box, beyond reach
+    with pytest.raises(Rejected) as e:
+        v.plan_pose_path(READY, [(poses[0], None, False), (far, None, False)])
+    assert e.value.code == "unreachable" and e.value.message.startswith("Pose 2:")
+
+
+def test_pose_path_linear_pose_cannot_also_set_the_elbow():
+    from pydantic import ValidationError
+
+    from handzone_franka.protocol import PathPose
+    with pytest.raises(ValidationError):
+        PathPose(position=[0.4, 0, 0.4], orientation=[1, 0, 0, 0], elbow=0.1, linear=True)

@@ -27,6 +27,11 @@ Q_MIN = np.array([-2.3476, -1.5454, -2.4937, -2.7714, -2.5100, 0.7773, -2.7045])
 Q_MAX = np.array([2.3476, 1.5454, 2.4937, -0.4226, 2.5100, 4.2841, 2.7045])
 DQ_MAX = np.array([2.0, 1.0, 1.5, 1.25, 3.0, 1.5, 3.0])
 
+# Motions are planned below DQ_MAX x factor, which is the cap the driver states: executed
+# speed can exceed the plan by a few % (3 % measured on the robot, up to ~10 % in franky-sim).
+SPEED_MARGIN = 0.9
+DQ_PLAN = DQ_MAX * SPEED_MARGIN
+
 # Full mechanical range, for diagnostics only (never used for planning).
 Q_MIN_FULL = np.array([-2.9007, -1.8361, -2.9007, -3.0770, -2.8763, 0.4398, -3.0508])
 Q_MAX_FULL = np.array([2.9007, 1.8361, 2.9007, -0.1169, 2.8763, 4.6216, 3.0508])
