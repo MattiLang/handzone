@@ -25,6 +25,8 @@ import { docker } from '@/server/docker'
 import { verifyPin } from '@/server/db/pin'
 import { generateAccessToken } from '@/server/db/jwt'
 import { chooseRealSession } from './real-session'
+import { publicRobotInfo, listBookings, BOOKING_LOOKAHEAD_MS } from './robot-info'
+import { env } from '@/server/environment'
 import { socketLogger as logger } from '../logger'
 import { prisma } from '@/server/db'
 
@@ -91,8 +93,7 @@ export const init = () => {
 		if (robot.virtual) {
 			// filter the namespaces for virtual robots
 			const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-				name: n.robot.info.name,
-				address: n.robot.info.address,
+				...publicRobotInfo(n.robot.info),
 				type: n.robot.virtual ?? 'sandbox',
 				users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
 			}))
@@ -119,8 +120,7 @@ export const init = () => {
 		if (robot.virtual) {
 			// filter the namespaces for virtual robots
 			const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-				name: n.robot.info.name,
-				address: n.robot.info.address,
+				...publicRobotInfo(n.robot.info),
 				type: n.robot.virtual ?? 'sandbox',
 				users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
 			}))
@@ -137,8 +137,7 @@ export const init = () => {
 
 		// filter the namespaces for virtual robots
 		const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-			name: n.robot.info.name,
-			address: n.robot.info.address,
+			...publicRobotInfo(n.robot.info),
 			type: n.robot.virtual ?? 'sandbox',
 			users: Array.from(n.nsp.sockets.values()).map(s => `${s.data.user.name} (${s.data.type})` ?? '')
 		}))
@@ -147,16 +146,51 @@ export const init = () => {
 		const capacity = docker.getCapacity()
 		server.emit('sessions', { capacity, sessions })
 
+		/** The user's approved sessions that have started by `until` and have not ended yet */
+		const approvedRequests = (until: Date = new Date()) => prisma.robotSessionRequest.findMany({
+			where: {
+				userId: socket.data.user.id,
+				session: {
+					start: { lte: until.toISOString() },
+					end: { gte: new Date().toISOString() },
+				},
+				status: { in: ['ACCEPTED'] },
+			},
+			include: { session: { include: { robot: true } } },
+			orderBy: { session: { start: 'asc' } },
+		})
+
+		/** The real robot the user may join now: the named one, or the only one with an approved session running now */
+		const chooseApprovedRobot = async (robotName: string | null): Promise<{ robot: RobotConnection } | { error: string }> => {
+			const chosen = chooseRealSession(await approvedRequests(), robotName)
+			if ('error' in chosen) return chosen
+			const robot = robots.connections.get(chosen.request.session.robot.name)
+			if (!robot) return { error: 'Robot not found' }
+			if (!robot.active) return { error: 'Found a scheduled session for the user, but the robot is not yet available' }
+			return { robot }
+		}
+
 		// join robot session
 		socket.on('join', async (name, callback) => {
+			if (typeof callback !== 'function') return
+
 			// get the robot
 			const robot = robots.connections.get(name)
 			if (!robot) return callback(false, 'Robot not found')
 
+			// a real robot needs the same approved session as 'real'
+			if (!robot.virtual) {
+				const chosen = await chooseApprovedRobot(name)
+				if ('error' in chosen) {
+					logger.info('Join of a real robot denied', { user: socket.data.user, robot: name, reason: chosen.error })
+					return callback(false, chosen.error)
+				}
+			}
+
 			// generate the access token
 			const token = await generateAccessToken(socket.data.user, robot.info)
 			socket.data.namespace = robot.info
-			callback(true, { robot: robot.info, token })
+			callback(true, { robot: publicRobotInfo(robot.info), token })
 		})
 
 		// spawn virtual robot
@@ -186,7 +220,7 @@ export const init = () => {
 				robots.on('join', listen)
 			})
 
-			callback(true, { robot: info, token })
+			callback(true, { robot: publicRobotInfo(info), token })
 		})
 
 		// join real robot
@@ -197,58 +231,36 @@ export const init = () => {
 			if (typeof callback !== 'function') return
 			logger.info('Real robot requested', { user: socket.data.user, robot: robotName })
 
-			// the user's approved sessions that are running now
-			const requests = await prisma.robotSessionRequest.findMany({
-				where: {
-					userId: socket.data.user.id,
-					session: {
-						start: {
-							lte: new Date().toISOString()
-						},
-						end: {
-							gte: new Date().toISOString()
-						}
-					},
-					status: {
-						in: ['ACCEPTED']
-					}
-				},
-				include: {
-					session: {
-						include: {
-							robot: true
-						}
-					}
-				},
-				orderBy: { session: { start: 'asc' } },
-			})
-
 			// the named robot, or the only one the user may use now
-			const chosen = chooseRealSession(requests, robotName)
+			const chosen = await chooseApprovedRobot(robotName)
 			if ('error' in chosen) {
-				logger.info('Real robot request denied, no matching approved session', { user: socket.data.user, robot: robotName, reason: chosen.error })
+				logger.info('Real robot request denied', { user: socket.data.user, robot: robotName, reason: chosen.error })
 				return callback(false, chosen.error)
 			}
-			const request = chosen.request
-
-			// get the real robot
-			const robot = robots.connections.get(request.session.robot.name)
-			if (!robot) {
-				logger.info('Real robot request denied, robot not found', { user: socket.data.user })
-				return callback(false, 'Robot not found')
-			}
-
-			// check if the robot is available
-			if (!robot.active) {
-				logger.info('Real robot request denied, not yet available', { user: socket.data.user })
-				return callback(false, 'Found a scheduled session for the user, but the robot is not yet available')
-			}
+			const robot = chosen.robot
 
 			// generate the access token
 			const token = await generateAccessToken(socket.data.user, robot.info)
-			logger.info('Real robot request approved', { user: socket.data.user })
+			logger.info('Real robot request approved', { user: socket.data.user, robot: robot.info.name })
 			socket.data.namespace = robot.info
-			callback(true, { robot: robot.info, token })
+			callback(true, { robot: publicRobotInfo(robot.info), token })
+		})
+
+		// list the user's approved bookings of real robots, running now or starting soon
+		socket.on('bookings', async (callback) => {
+			if (typeof callback !== 'function') return
+			try {
+				const now = new Date()
+				const requests = await approvedRequests(new Date(now.getTime() + BOOKING_LOOKAHEAD_MS))
+				const configured = new Map(env.ROBOTS.map(r => [r.name, {
+					type: r.type,
+					available: !!robots.connections.get(r.name)?.active,
+				}]))
+				callback(true, { bookings: listBookings(requests, configured, now) })
+			} catch (error) {
+				logger.error('Could not list bookings', { user: socket.data.user, error })
+				callback(false, 'Could not list bookings')
+			}
 		})
 
 		// send joined namespace
@@ -257,7 +269,7 @@ export const init = () => {
 			if (!found || !found.data.namespace) return callback(false, 'No namespace found for user')
 
 			const token = await generateAccessToken(socket.data.user, found.data.namespace)
-			callback(true, { robot: found.data.namespace, token })
+			callback(true, { robot: publicRobotInfo(found.data.namespace), token })
 		})
 	})
 

@@ -37,6 +37,13 @@ namespace Schema.Socket.Index
         public string Address { get; set; }
 
         /// <summary>
+        /// The robot model, the same string as RobotDescription.model (e.g. universal_robots_ur,
+        /// franka_research_3)
+        /// </summary>
+        [JsonProperty("model", NullValueHandling = NullValueHandling.Ignore)]
+        public string Model { get; set; }
+
+        /// <summary>
         /// The name of the robot
         /// </summary>
         [JsonProperty("name")]
@@ -87,10 +94,64 @@ namespace Schema.Socket.Index
         public string Address { get; set; }
 
         /// <summary>
+        /// The robot model, the same string as RobotDescription.model (e.g. universal_robots_ur,
+        /// franka_research_3)
+        /// </summary>
+        [JsonProperty("model", NullValueHandling = NullValueHandling.Ignore)]
+        public string Model { get; set; }
+
+        /// <summary>
         /// The name of the robot
         /// </summary>
         [JsonProperty("name")]
         public string Name { get; set; }
+    }
+
+    /// <summary>
+    /// The user's approved bookings of real robots that are running now or start within 15
+    /// minutes
+    /// </summary>
+    public partial class BookingsOut
+    {
+        [JsonProperty("bookings")]
+        public List<Booking> Bookings { get; set; }
+    }
+
+    /// <summary>
+    /// An approved booking of a real robot for the user, running now or starting soon
+    /// </summary>
+    public partial class Booking
+    {
+        /// <summary>
+        /// Whether `real` can join it now: the session has started and the robot is connected and
+        /// activated by a teacher
+        /// </summary>
+        [JsonProperty("available")]
+        public bool Available { get; set; }
+
+        /// <summary>
+        /// When the session ends (ISO 8601, UTC)
+        /// </summary>
+        [JsonProperty("end")]
+        public string End { get; set; }
+
+        /// <summary>
+        /// The robot model, the same string as RobotDescription.model
+        /// </summary>
+        [JsonProperty("model", NullValueHandling = NullValueHandling.Ignore)]
+        public string Model { get; set; }
+
+        /// <summary>
+        /// The name of the robot, to pass to `real`
+        /// </summary>
+        [JsonProperty("robot")]
+        public string Robot { get; set; }
+
+        /// <summary>
+        /// When the session starts (ISO 8601, UTC)
+        /// </summary>
+        [JsonProperty("start")]
+        public string Start { get; set; }
     }
 
     /// <summary>
