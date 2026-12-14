@@ -134,6 +134,7 @@ public class RobotPosePath : MonoBehaviour
 
     private string _activeMoveId;
     private bool _sendingMove;
+    private readonly List<RobotResultOut> _earlyResults = new(); // final results that came before the move's acknowledgement
     private float _confirmUntil;
     private Vector2 _scroll;
 
@@ -477,6 +478,7 @@ public class RobotPosePath : MonoBehaviour
         Debug.Log($"RobotPosePath execute: {_previewTarget.Poses.Count} poses from q=[{GhostParts.Join(state.Q, "F4")}] " +
                   $"to qGoal=[{GhostParts.Join(expectedGoal, "F4")}] speed {moveSpeed:F2} ({GhostParts.SessionLabel(_session.RobotDescription)})");
         _sendingMove = true;
+        _earlyResults.Clear();
         SetStatus(Status.Moving, "Sending the move...");
         var ack = await _session.MoveRobot(_previewTarget, moveSpeed);
         _sendingMove = false;
@@ -500,7 +502,12 @@ public class RobotPosePath : MonoBehaviour
                              $"(max {GhostParts.MaxAbsDifference(result.QGoal, expectedGoal):F4} rad).");
 
         _activeMoveId = result.Id;
-        if (result.Status == RobotResultStatusEnum.Accepted)
+        // The final robot:result can arrive before the acknowledgement; then it is waiting here.
+        var early = _earlyResults.Find(r => r.Id == result.Id);
+        _earlyResults.Clear();
+        if (early != null)
+            HandleResult(early);
+        else if (result.Status == RobotResultStatusEnum.Accepted)
             SetStatus(Status.Moving, "Moving along the path...");
         else
             HandleResult(result); // the acknowledgement already carried the final result
@@ -512,7 +519,14 @@ public class RobotPosePath : MonoBehaviour
 
     private void HandleResult(RobotResultOut result)
     {
-        if (result.Command != RobotCommandEnum.Move || result.Id != _activeMoveId) return;
+        if (result.Command != RobotCommandEnum.Move) return;
+        if (_sendingMove && _activeMoveId == null)
+        {
+            _earlyResults.Add(result); // its move id is not known yet: Execute picks it up with the acknowledgement
+            return;
+        }
+
+        if (result.Id != _activeMoveId) return;
 
         _activeMoveId = null;
         _forcePreview = true; // the start changed: plan the path again from here
