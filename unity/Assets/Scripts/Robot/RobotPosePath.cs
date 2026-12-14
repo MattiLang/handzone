@@ -35,6 +35,9 @@ using UnityEngine;
 /// drawn, a ghost arm shows the configuration at each waypoint, and a refused waypoint turns red with
 /// the reason. The arm comes nearly to rest at each waypoint. Execute is offered only for the shown,
 /// unchanged plan from where the arm is now.
+/// On a physical robot (and in a rehearsal) only joint-only paths are allowed for now: each segment is an
+/// ordinary pose move, but the driver does not monitor straight segments inside a pose_path, so a path
+/// with a "straight line to here" waypoint is not previewed and that waypoint turns red.
 /// </summary>
 public class RobotPosePath : MonoBehaviour
 {
@@ -88,6 +91,7 @@ public class RobotPosePath : MonoBehaviour
 
     /// <summary>Execute is possible: the shown plan is current, accepted and starts where the arm is.</summary>
     public bool CanExecute => CurrentStatus == Status.Ready && _preview != null && !PathChangedSincePreview() &&
+                              BlockedStraightWaypoint() < 0 &&
                               GhostParts.ExecuteBlocker(_session) == null &&
                               GhostParts.MaxAbsDifference(_session.RobotState.Q, _previewStartQ) <= SameJointsTolerance;
 
@@ -186,9 +190,7 @@ public class RobotPosePath : MonoBehaviour
         if (!IsOffered(description))
         {
             HidePlan();
-            SetStatus(Status.NotOffered, GhostParts.IsPhysical(description)
-                ? "Pose paths are turned off on the physical robot for now (the path monitor does not cover straight segments)."
-                : "This robot does not offer pose paths with preview.");
+            SetStatus(Status.NotOffered, "This robot does not offer pose paths with preview.");
             return;
         }
 
@@ -205,6 +207,19 @@ public class RobotPosePath : MonoBehaviour
 
         // While a move runs the preview would be planned from a moving start; wait for the result.
         if (_activeMoveId != null || _sendingMove) return;
+
+        // Physical or rehearsal: a straight segment (e.g. from a path built in the simulator) is not sent.
+        var blocked = BlockedStraightWaypoint();
+        if (blocked >= 0)
+        {
+            _preview = null;
+            _previewPoses = null; // plan again once the waypoint is unticked
+            HidePlan();
+            MarkRefused(blocked);
+            SetStatus(Status.Refused, $"Waypoint {blocked + 1}: straight segments in a path are off on the physical robot for now " +
+                                      "(the driver does not monitor them yet). Untick 'straight line to here'.");
+            return;
+        }
 
         // Plan again when the path changed, or when the arm moved (the path starts from the current q).
         var robotMoved = _previewStartQ != null && GhostParts.MaxAbsDifference(state.Q, _previewStartQ) > SameJointsTolerance;
@@ -315,6 +330,8 @@ public class RobotPosePath : MonoBehaviour
         var ack = await _session.PreviewRobot(target);
         _inFlight = false;
         if (this == null) return;
+        // The session became physical while planning a straight segment: Update shows why, keep no plan.
+        if (BlockedStraightWaypoint() >= 0) return;
 
         _previewPoses = poses;
         _previewLinear = linear;
@@ -529,11 +546,24 @@ public class RobotPosePath : MonoBehaviour
         foreach (var arm in _arms) arm.MapJoints(description.JointNames);
     }
 
+    /// <summary>
+    /// Pose paths are offered on every session kind with the capabilities. On a physical robot or in a
+    /// rehearsal only joint-only paths may be planned (see <see cref="BlockedStraightWaypoint"/>).
+    /// </summary>
     private static bool IsOffered(RobotDescriptionOut description)
     {
         var capabilities = description.Capabilities ?? new List<string>();
-        // Not on a physical robot yet: the driver's path-deviation monitor does not cover linear segments.
-        return capabilities.Contains("preview") && capabilities.Contains("move.pose_path") && !GhostParts.IsPhysical(description);
+        return capabilities.Contains("preview") && capabilities.Contains("move.pose_path");
+    }
+
+    /// <summary>
+    /// The first "straight line to here" waypoint on a physical or rehearsal session, -1 when none: the
+    /// driver's path-deviation monitor covers a single linear move but not straight segments inside a pose_path.
+    /// </summary>
+    private int BlockedStraightWaypoint()
+    {
+        if (!GhostParts.IsPhysical(_session?.RobotDescription)) return -1;
+        return _waypoints.FindIndex(w => w.Linear);
     }
 
     private List<Pose> CurrentPoses() =>
@@ -612,12 +642,16 @@ public class RobotPosePath : MonoBehaviour
         if (GUILayout.Button("Stop", GUILayout.Height(30))) Stop();
         GUILayout.EndHorizontal();
 
+        // Physical or rehearsal: straight segments can be unticked but not ticked.
+        var straightAllowed = !GhostParts.IsPhysical(_session?.RobotDescription);
         _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.Height(130));
         for (var i = 0; i < _waypoints.Count; i++)
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label($"{i + 1}", GUILayout.Width(24));
+            GUI.enabled = straightAllowed || _waypoints[i].Linear;
             SetLinear(i, GUILayout.Toggle(_waypoints[i].Linear, "straight line to here"));
+            GUI.enabled = true;
             if (GUILayout.Button("x", GUILayout.Width(24)))
             {
                 DeleteWaypoint(i);

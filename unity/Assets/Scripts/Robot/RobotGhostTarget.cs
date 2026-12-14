@@ -162,9 +162,7 @@ public class RobotGhostTarget : MonoBehaviour
         if (!IsOffered(description))
         {
             _ghost.Visible = false;
-            SetStatus(Status.NotOffered, motion == MotionKind.Linear && GhostParts.IsPhysical(description)
-                ? "Straight-line moves are turned off on the physical robot (the path monitor does not cover them). Untick Linear."
-                : $"This robot does not offer {motion.ToString().ToLower()} targets with preview.");
+            SetStatus(Status.NotOffered, $"This robot does not offer {motion.ToString().ToLower()} targets with preview.");
             return;
         }
 
@@ -434,11 +432,15 @@ public class RobotGhostTarget : MonoBehaviour
 
     // ---------------------------------------------------------------- helpers
 
+    /// <summary>
+    /// Pose and Linear targets are offered on every session kind that has the capabilities, physical and
+    /// rehearsal included: the driver monitors a single linear move on the physical robot and stops it when
+    /// the TCP leaves the straight line (policy.max_path_deviation).
+    /// </summary>
     private bool IsOffered(RobotDescriptionOut description)
     {
         var capabilities = description.Capabilities ?? new List<string>();
         if (!capabilities.Contains("preview")) return false;
-        if (motion == MotionKind.Linear && GhostParts.IsPhysical(description)) return false;
         return motion == MotionKind.Linear
             ? capabilities.Contains("move.linear")
             : capabilities.Contains("move.pose") && capabilities.Contains("move.joints");
