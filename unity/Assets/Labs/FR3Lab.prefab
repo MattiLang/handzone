@@ -44,6 +44,7 @@ GameObject:
   - component: {fileID: 5935715419053764383}
   - component: {fileID: 382361159129385528}
   - component: {fileID: 6493653956129824097}
+  - component: {fileID: 7316482901537264018}
   m_Layer: 0
   m_Name: GhostTarget
   m_TagString: Untagged
@@ -112,6 +113,22 @@ MonoBehaviour:
   ghostColour: {r: 0.35, g: 1, b: 0.55, a: 0.2}
   pathColour: {r: 0.35, g: 1, b: 0.55, a: 0.9}
   refusedColour: {r: 1, g: 0.15, b: 0.1, a: 0.6}
+  showDebugPanel: 1
+--- !u!114 &7316482901537264018
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8117383229275427524}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 074d3dafb61d468595a997b52c3b7871, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::RobotGripperPanel
+  force: 10
+  width: 0.04
+  objectWidthKnown: 0
   showDebugPanel: 1
 --- !u!1 &7854805211923492758
 GameObject:

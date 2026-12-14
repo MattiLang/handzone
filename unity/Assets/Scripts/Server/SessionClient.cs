@@ -414,6 +414,10 @@ public class SessionClient : MonoBehaviour
     public Task<RobotAck> MoveRobot(RobotTargetIn target, double? speed = null) =>
         EmitRobotCommand("robot:move", new RobotMoveIn { Target = target, Speed = speed });
 
+    /// <summary>robot:gripper (home, open, move, grasp): the first result; the final one arrives as OnRobotResult.</summary>
+    public Task<RobotAck> GripperRobot(RobotGripperIn command) =>
+        EmitRobotCommand("robot:gripper", command);
+
     /// <summary>robot:stop: a controlled stop, allowed for every participant. Not an emergency stop.</summary>
     public void StopRobot() => _client?.EmitAsync("robot:stop");
 
