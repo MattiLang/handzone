@@ -79,6 +79,7 @@ public class PendantJogger : MonoBehaviour
     public bool Holding => _hold != null;
 
     private SessionClient _session;
+    private PendantSequenceRunner _runner;
     private Hold _hold;
     private float _nextRefresh;
     private int _jogCounter;
@@ -133,6 +134,22 @@ public class PendantJogger : MonoBehaviour
         if (_session == null) return "Not in a session.";
         var blocker = GhostParts.ExecuteBlocker(_session);
         if (blocker != null) return blocker;
+
+        // Only these modes allow jogging; every other (error, user_stopped, disconnected, guiding) blocks.
+        var mode = _session.RobotState.Mode;
+        if (mode is not ("idle" or "jogging" or "moving"))
+            return mode switch
+            {
+                "user_stopped" => "Robot stop device is pressed: release it first.",
+                "guiding" => "Robot is being hand-guided.",
+                "disconnected" => "The robot is disconnected.",
+                _ => $"The robot cannot be jogged now (mode {mode})."
+            };
+
+        // A jog or step would preempt the sequence's current move, which then stops on "preempted".
+        _runner ??= GetComponent<PendantSequenceRunner>();
+        if (_runner != null && _runner.State != PendantSequenceRunner.RunState.Idle) return "Stop the sequence first.";
+
         var caps = _session.RobotDescription?.Capabilities ?? new List<string>();
         if (!caps.Contains("jog.joint") && !caps.Contains("jog.cartesian") && !caps.Contains("move.linear"))
             return "This robot cannot be jogged.";
@@ -187,8 +204,8 @@ public class PendantJogger : MonoBehaviour
     private void Update()
     {
         if (_hold == null) return;
-        // Never keep a jog alive on stale data or an error.
-        var blocker = GhostParts.ExecuteBlocker(_session);
+        // Never keep a jog alive on stale data, an error, a stop device, hand guiding or a running sequence.
+        var blocker = Blocker();
         if (blocker != null)
         {
             _hold = null;

@@ -426,7 +426,10 @@ public class SessionClient : MonoBehaviour
     public void JogRobot(RobotJogIn jog)
     {
         if (_client == null || !_client.Connected) return;
-        _client.EmitAsync("robot:jog", jog);
+        // Observe the send, so a failed one shows in the log instead of vanishing.
+        _client.EmitAsync("robot:jog", jog).ContinueWith(
+            t => Debug.LogWarning($"robot:jog {jog.Id} could not be sent: {t.Exception?.GetBaseException().Message}"),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     /// <summary>robot:recover: clears a robot error. On a physical robot or a rehearsal of one, only a teacher may.</summary>
