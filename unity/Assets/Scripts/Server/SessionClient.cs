@@ -438,6 +438,9 @@ public class SessionClient : MonoBehaviour
     /// <summary>robot:stop: a controlled stop, allowed for every participant. Not an emergency stop.</summary>
     public void StopRobot() => _client?.EmitAsync("robot:stop");
 
+    /// <summary>robot:stop, answered once the driver has brought the robot to rest (Ok) or could not (Error).</summary>
+    public Task<RobotAck> StopRobotConfirmed() => EmitRobotCommand("robot:stop", null);
+
     private const float RobotCommandTimeoutSeconds = 10;
 
     /// <summary>Sends a robot:* command and completes with its acknowledgement (ok, data).</summary>

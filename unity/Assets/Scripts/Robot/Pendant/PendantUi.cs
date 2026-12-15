@@ -120,7 +120,7 @@ public static class PendantUi
         label.alignment = align;
         label.color = colour ?? Text;
         label.textWrappingMode = TextWrappingModes.Normal;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate; // the default font has no ellipsis glyph
         label.raycastTarget = false;
         Size(label, width, -1, width < 0 ? 1 : -1);
         return label;

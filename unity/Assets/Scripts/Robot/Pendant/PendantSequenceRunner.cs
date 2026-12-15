@@ -108,12 +108,13 @@ public class PendantSequenceRunner : MonoBehaviour
         Set("Ready to start at step 1.");
     }
 
-    public void Stop(string why = "Stopped.")
+    /// <summary>Ends the run; sends robot:stop unless the caller sends it itself.</summary>
+    public void Stop(string why = "Stopped.", bool sendStop = true)
     {
         var wasRunning = State != RunState.Idle;
         _runToken++;
         State = RunState.Idle;
-        _session?.StopRobot();
+        if (sendStop) _session?.StopRobot();
         Set(wasRunning ? why : "Stopped.");
     }
 

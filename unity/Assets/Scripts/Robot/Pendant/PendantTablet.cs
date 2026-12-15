@@ -294,7 +294,7 @@ public class PendantTablet : MonoBehaviour
         _controlLabel = PendantUi.Label(bar, "", 18, 120, TextAlignmentOptions.MidlineLeft, PendantUi.Muted);
         _messageLabel = PendantUi.Label(bar, "", 17, -1, TextAlignmentOptions.MidlineLeft, PendantUi.Warning);
         _messageLabel.textWrappingMode = TextWrappingModes.NoWrap;
-        _messageLabel.overflowMode = TextOverflowModes.Ellipsis;
+        _messageLabel.overflowMode = TextOverflowModes.Truncate; // the default font has no ellipsis glyph
         _takeControlButton = PendantUi.Button(bar, "Take control", 190, () => _session.TakeControlPermission(), null, 16);
         _recoverButton = PendantUi.Button(bar, "Recover", 110, Recover, PendantUi.Warning, 18);
 
@@ -1081,11 +1081,20 @@ public class PendantTablet : MonoBehaviour
         _jogger.Say(!ack.Ok ? ack.Error : ack.Result == null ? "Recovering." : PendantJogger.Describe(ack.Result));
     }
 
-    private void StopAll()
+    /// <summary>
+    /// STOP: a controlled stop of arm and gripper (robot:stop; the driver brakes to rest and ends every command).
+    /// It is not the robot's emergency stop device. The answer says whether the driver confirmed it.
+    /// </summary>
+    private async void StopAll()
     {
         _jogger.ReleaseAll();
         HideGhost();
-        _runner.Stop("Stopped with the STOP button.");
-        _jogger.Say("Stop sent.");
+        _runner.Stop("Stopped with the STOP button.", sendStop: false);
+        _jogger.Say("Stopping...");
+        var ack = await _session.StopRobotConfirmed();
+        if (this == null) return;
+        var message = ack.Ok ? "Robot stopped." : $"STOP failed: {ack.Error}";
+        Debug.Log($"Pendant STOP: {message}");
+        _jogger.Say(message);
     }
 }
