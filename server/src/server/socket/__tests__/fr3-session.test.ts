@@ -221,6 +221,26 @@ describe('FR3 session end to end', { skip: !DRIVER_URL && 'set FR3_DRIVER_URL to
 		assert.ok(carol.state!.tcpPosition[1]! - y0 > 0.05, `moved ${carol.state!.tcpPosition[1]! - y0} m`)
 	})
 
+	it('never restarts a held jog after a stop, however long the refreshes continue', async () => {
+		const frank = await join('frank')
+		const grace = await join('grace')
+		await until(() => frank.state!.mode === 'idle', 5000)
+		assert.equal((await frank.move({ kind: 'joints', q: READY })).status, 'succeeded')
+		const refresh = () => frank.socket.emit('robot:jog', { id: 'held', mode: 'joint', velocity: [0.3, 0, 0, 0, 0, 0, 0], ttlMs: 200 })
+		for (let i = 0; i < 10; i++) { refresh(); await new Promise(resolve => setTimeout(resolve, 50)) }
+		assert.equal(frank.state!.mode, 'jogging')
+		// someone else presses stop; the holder's pendant keeps refreshing for another 1.5 s
+		const stopped = new Promise<boolean>(resolve => grace.socket.emit('robot:stop', (s: boolean) => resolve(s)))
+		for (let i = 0; i < 30; i++) { refresh(); await new Promise(resolve => setTimeout(resolve, 50)) }
+		assert.ok(await stopped)
+		const q1 = frank.state!.q[0]!
+		await new Promise(resolve => setTimeout(resolve, 500))
+		assert.ok(Math.abs(frank.state!.q[0]! - q1) < 0.005, `J1 moved ${frank.state!.q[0]! - q1} rad after the stop`)
+		assert.equal(frank.state!.mode, 'idle')
+		const results = frank.results.filter(r => r.id === 'held')
+		assert.deepEqual(results.map(r => [r.status, r.code]), [['aborted', 'stopped']])
+	})
+
 	it('stops the robot when the controlling participant disconnects', async () => {
 		const dave = await join('dave')
 		const watcher = await join('erin')
