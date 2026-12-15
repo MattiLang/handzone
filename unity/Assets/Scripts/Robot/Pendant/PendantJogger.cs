@@ -75,6 +75,14 @@ public class PendantJogger : MonoBehaviour
     public float MessageTime { get; private set; }
     public event Action<string> OnMessage;
 
+    /// <summary>
+    /// Set by the pendant's STOP: every motion from this pendant (jog, step, go, sequence) is refused until the
+    /// student presses Unlock. This is the pendant's own latch; the robot itself is not locked.
+    /// </summary>
+    public bool StopLatched { get; set; }
+
+    public const string LatchedReason = "Stopped. Press Unlock to move the robot again.";
+
     /// <summary>Whether a hold is in progress (velocity jogging).</summary>
     public bool Holding => _hold != null;
 
@@ -133,6 +141,7 @@ public class PendantJogger : MonoBehaviour
     public string Blocker()
     {
         if (_session == null) return "Not in a session.";
+        if (StopLatched) return LatchedReason;
         var blocker = GhostParts.ExecuteBlocker(_session);
         if (blocker != null) return blocker;
 

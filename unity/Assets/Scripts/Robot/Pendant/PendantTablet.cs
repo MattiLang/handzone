@@ -82,7 +82,8 @@ public class PendantTablet : MonoBehaviour
     private Image _border;
     private Image _kindBadge;
     private TMP_Text _kindLabel, _modeLabel, _controlLabel, _messageLabel;
-    private Button _takeControlButton, _recoverButton;
+    private Button _takeControlButton, _recoverButton, _unlockButton;
+    private string _stopResult; // the answer to the last STOP, shown while the latch is set
 
     // tabs
     private Tab _tab = Tab.Jog;
@@ -297,6 +298,8 @@ public class PendantTablet : MonoBehaviour
         _messageLabel.overflowMode = TextOverflowModes.Truncate; // the default font has no ellipsis glyph
         _takeControlButton = PendantUi.Button(bar, "Take control", 190, () => _session.TakeControlPermission(), null, 16);
         _recoverButton = PendantUi.Button(bar, "Recover", 110, Recover, PendantUi.Warning, 18);
+        _unlockButton = PendantUi.Button(bar, "Unlock", 110, Unlock, PendantUi.Warning, 20);
+        _unlockButton.gameObject.SetActive(false);
 
         // STOP is never disabled: the server accepts robot:stop from everyone, also without control or in an error.
         var stop = PendantUi.Button(bar, "STOP", 120, StopAll, PendantUi.Danger, 28);
@@ -622,7 +625,14 @@ public class PendantTablet : MonoBehaviour
         var error = state?.Mode == "error";
         var physical = GhostParts.IsPhysical(description);
         _recoverButton.gameObject.SetActive(error && !physical);
-        if (error)
+        _unlockButton.gameObject.SetActive(_jogger.StopLatched);
+        if (_jogger.StopLatched)
+        {
+            // Stays until Unlock: the student must decide to move the robot again.
+            _messageLabel.text = $"{_stopResult ?? "STOPPED."} Press Unlock to move again.";
+            _messageLabel.color = PendantUi.Danger;
+        }
+        else if (error)
         {
             _messageLabel.text = (string.IsNullOrEmpty(state.Error) ? "Robot error" : $"Error: {state.Error}") +
                                  (physical ? " - ask the instructor." : "");
@@ -1087,7 +1097,10 @@ public class PendantTablet : MonoBehaviour
     /// </summary>
     private async void StopAll()
     {
-        // End the hold and the sequence BEFORE robot:stop goes out, so no jog refresh follows the stop.
+        // Latch, and end the hold and the sequence, BEFORE robot:stop goes out, so no jog refresh follows the stop
+        // and nothing moves again until the student presses Unlock.
+        _jogger.StopLatched = true;
+        _stopResult = "STOPPING...";
         _jogger.ReleaseAll();
         HideGhost();
         _runner.Stop("Stopped with the STOP button.", sendStop: false);
@@ -1096,6 +1109,15 @@ public class PendantTablet : MonoBehaviour
         if (this == null) return;
         var message = ack.Ok ? "Robot stopped." : $"STOP failed: {ack.Error}";
         Debug.Log($"Pendant STOP: {message}");
+        _stopResult = ack.Ok ? "STOPPED." : $"STOP NOT CONFIRMED: {ack.Error}.";
         _jogger.Say(message);
+    }
+
+    /// <summary>Releases the STOP latch: the student chooses to move the robot again.</summary>
+    private void Unlock()
+    {
+        _jogger.StopLatched = false;
+        _stopResult = null;
+        _jogger.Say("Unlocked: the robot can be moved again.");
     }
 }
