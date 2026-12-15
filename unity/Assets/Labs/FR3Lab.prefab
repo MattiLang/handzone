@@ -216,7 +216,7 @@ Transform:
   m_GameObject: {fileID: 6602148830713529931}
   serializedVersion: 2
   m_LocalRotation: {x: 0.25881904, y: 0, z: 0, w: 0.9659258}
-  m_LocalPosition: {x: 0.3, y: 0.22, z: -0.7}
+  m_LocalPosition: {x: 0.3, y: 0.26, z: -0.7}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -255,7 +255,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PendantTablet
   twin: {fileID: 6072301953811157770}
-  screenSize: {x: 840, y: 620}
+  screenSize: {x: 840, y: 700}
   metresPerPixel: 0.0005
   ghostColour: {r: 1, g: 0.85, b: 0.2, a: 0.35}
 --- !u!1001 &2501819263767044213

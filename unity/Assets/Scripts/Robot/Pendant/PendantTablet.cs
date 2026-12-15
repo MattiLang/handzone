@@ -33,26 +33,27 @@ using UnityEngine.XR.Interaction.Toolkit.UI;
 
 /// <summary>
 /// The FR3 pendant: a grabbable world-space tablet (built in code at start) for students, similar to Franka Desk.
-/// A status bar with the session kind, robot mode, who has control and a Stop button; tabs for joint and Cartesian
-/// jogging (hold to move, or step mode), saved poses (preview with the ghost, then go) and a simple step program.
-/// Recovery from errors on the physical robot, brakes and safety settings stay in Desk.
+/// A one-line status bar (session kind, mode, control, latest message, Stop) and three tabs:
+/// Jog (joint or Cartesian, hold or step), Poses (save, go with a ghost preview, add to the sequence) and
+/// Sequence (pose, gripper and wait steps; run, step, stop).
+/// Every element sits in a layout group sized to fit the canvas. Recovery on the physical robot, brakes and safety
+/// settings stay in Desk.
 /// </summary>
 [RequireComponent(typeof(PendantJogger))]
 public class PendantTablet : MonoBehaviour
 {
     private enum Tab
     {
-        Joints,
-        Cartesian,
+        Jog,
         Poses,
-        Program
+        Sequence
     }
 
     [Tooltip("The robot twin, for the ghost preview of saved poses. Found in the lab when empty.")]
     public RobotTwin twin;
 
-    [Tooltip("Size of the screen [px].")]
-    public Vector2 screenSize = new(840, 620);
+    [Tooltip("Size of the screen [px]. The pages are laid out for 840 × 700.")]
+    public Vector2 screenSize = new(840, 700);
 
     [Tooltip("Size of one screen pixel [m].")]
     public float metresPerPixel = 0.0005f;
@@ -60,10 +61,13 @@ public class PendantTablet : MonoBehaviour
     public Color ghostColour = new(1f, 0.85f, 0.2f, 0.35f);
 
     private const int MaxJoints = 7;
-    private const int ListRows = 6;
+    private const int ListRows = 7;
     private const float MessageSeconds = 10f;
+    private const float ConfirmSeconds = 5f; // a preview can be confirmed this long
+    private const float ConfirmDeadTime = 0.3f; // a Confirm this soon after the preview press is a double tap
     private const double SameJointsTolerance = 0.01; // rad
     private static readonly string[] CartesianAxes = { "X", "Y", "Z", "Rx", "Ry", "Rz" };
+    private static readonly Color FrameDefault = new(0.08f, 0.08f, 0.09f, 1f);
 
     private SessionClient _session;
     private PendantJogger _jogger;
@@ -71,47 +75,57 @@ public class PendantTablet : MonoBehaviour
     private PendantProgramStore _store;
     private GhostArm _ghost;
     private readonly Dictionary<string, string> _playerNames = new();
+    private Material _backMaterial;
+    private bool _built;
 
-    // status bar
+    // frame and status bar
+    private Image _border;
     private Image _kindBadge;
     private TMP_Text _kindLabel, _modeLabel, _controlLabel, _messageLabel;
     private Button _takeControlButton, _recoverButton;
 
     // tabs
-    private Tab _tab = Tab.Joints;
+    private Tab _tab = Tab.Jog;
     private readonly Dictionary<Tab, Button> _tabButtons = new();
     private readonly Dictionary<Tab, GameObject> _pages = new();
 
-    // jog pages
+    // segmented choices, recoloured every frame: (button, is it the current choice)
+    private readonly List<(Button button, Func<bool> selected)> _segments = new();
+
+    // jog page
+    private bool _cartesian;
     private readonly List<Button> _jogButtons = new();
+    private GameObject _jointArea, _cartesianArea, _frameRow, _linearStepRow, _angleStepRow;
     private readonly List<GameObject> _jointRows = new();
     private readonly List<TMP_Text> _jointValues = new();
     private readonly List<RectTransform> _jointMarkers = new();
     private readonly List<Image> _jointMarkerImages = new();
-    private readonly List<TMP_Text> _cartesianValues = new();
-
-    // footer
-    private Button _stepModeButton, _linearStepButton, _angleStepButton, _frameButton;
+    private readonly List<TMP_Text> _translationValues = new();
     private TMP_Text _speedValue;
 
     // poses page
-    private readonly List<Button> _poseRows = new();
+    private readonly List<(GameObject row, TMP_Text name, Button go, Button addStep, Button more)> _poseRows = new();
     private TMP_Text _posePageLabel;
+    private GameObject _editRow;
     private TMP_InputField _renameInput;
-    private Button _poseMotionButton, _previewButton, _goButton, _deleteButton;
+    private Button _deleteButton;
     private int _posePage;
-    private string _selectedPose;
-    private bool _poseLinear;
-    private string _previewPose;
+    private string _editPose;
+    private bool _goLinear;
+    private string _previewPose; // the pose the ghost shows
     private bool _previewLinear;
     private List<double> _previewStartQ;
-    private bool _busy;
+    private float _previewPressTime;
+    private string _planningPose; // a preview on its way
+    private bool _moving;
 
-    // program page
+    // sequence page
     private readonly List<Button> _stepRows = new();
     private TMP_Text _stepPageLabel, _runnerLabel;
+    private Button _addPoseButton, _motionButton, _waitLessButton, _waitMoreButton;
     private int _stepPage;
     private int _selectedStep = -1;
+    private bool _pickingPose;
 
     private void Start()
     {
@@ -126,12 +140,28 @@ public class PendantTablet : MonoBehaviour
 
         if (twin == null && transform.parent != null) twin = transform.parent.GetComponentInChildren<RobotTwin>();
         _runner = gameObject.AddComponent<PendantSequenceRunner>();
+        _runner.OnChanged += RefreshLists;
         _session.OnUnityPlayerData += HandlePlayers;
         _session.OnRobotDescription += HandleDescription;
 
         BuildTablet();
-        ShowTab(Tab.Joints);
+        _built = true;
+        ResetChoices();
+        ShowTab(Tab.Jog);
         if (_session.RobotDescription != null) HandleDescription(_session.RobotDescription);
+    }
+
+    /// <summary>Students start from the predictable choices every time the tablet is shown: hold, base frame.</summary>
+    private void OnEnable()
+    {
+        if (_built) ResetChoices();
+    }
+
+    private void ResetChoices()
+    {
+        _jogger.ReleaseAll();
+        _jogger.stepMode = false;
+        _jogger.frame = PendantJogger.Frame.Base;
     }
 
     private void OnDestroy()
@@ -155,7 +185,7 @@ public class PendantTablet : MonoBehaviour
 
     private void HandleDescription(RobotDescriptionOut description)
     {
-        // Poses and programs belong to one robot model; the user is "local" until the client knows who logs in.
+        // Poses and sequences belong to one robot model; the user is "local" until the client knows who logs in.
         var model = string.IsNullOrEmpty(description.Model) ? "robot" : description.Model;
         if (_store == null || _store.Program.robotModel != model)
         {
@@ -173,7 +203,6 @@ public class PendantTablet : MonoBehaviour
 
         _ghost?.MapJoints(description.JointNames);
         for (var i = 0; i < MaxJoints; i++) _jointRows[i].SetActive(i < description.Dof);
-
         RefreshLists();
     }
 
@@ -195,20 +224,22 @@ public class PendantTablet : MonoBehaviour
         screen.AddComponent<TrackedDeviceGraphicRaycaster>(); // XR rays
         screen.AddComponent<GraphicRaycaster>(); // mouse, e.g. with the XR Device Simulator
 
-        PendantUi.Stretch(PendantUi.Image(rect, "Background", PendantUi.Background).rectTransform);
-        var main = PendantUi.Stretch(PendantUi.Column(rect, "Main", 8, 12));
+        // A border in the session's colour on REHEARSAL and REAL, so the real robot is never taken for the simulator.
+        _border = PendantUi.Image(rect, "Border", FrameDefault);
+        PendantUi.Stretch(_border.rectTransform);
+        var background = PendantUi.Image(rect, "Background", PendantUi.Background);
+        PendantUi.Stretch(background.rectTransform, 8);
+        var main = PendantUi.Stretch(PendantUi.Column(background.transform, "Main", 8, 12));
 
         BuildStatusBar(main);
         BuildTabs(main);
 
         var body = PendantUi.Rect(main, "Body");
-        body.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1;
-        _pages[Tab.Joints] = BuildJointPage(body);
-        _pages[Tab.Cartesian] = BuildCartesianPage(body);
+        PendantUi.Size(body, -1, -1, 1, 1);
+        _pages[Tab.Jog] = BuildJogPage(body);
         _pages[Tab.Poses] = BuildPosesPage(body);
-        _pages[Tab.Program] = BuildProgramPage(body);
+        _pages[Tab.Sequence] = BuildSequencePage(body);
 
-        BuildFooter(main);
         BuildHandle();
     }
 
@@ -224,7 +255,8 @@ public class PendantTablet : MonoBehaviour
         back.transform.SetParent(transform, false);
         back.transform.localPosition = new Vector3(0, 0, 0.006f);
         back.transform.localScale = new Vector3(width + 0.02f, height + 0.02f, 0.01f);
-        back.GetComponent<Renderer>().material.color = new Color(0.08f, 0.08f, 0.09f);
+        _backMaterial = back.GetComponent<Renderer>().material;
+        _backMaterial.color = FrameDefault;
 
         var handle = GameObject.CreatePrimitive(PrimitiveType.Cube);
         handle.name = "Grab Handle";
@@ -253,20 +285,22 @@ public class PendantTablet : MonoBehaviour
     {
         var bar = PendantUi.Row(parent, "Status", 56, 8);
         _kindBadge = PendantUi.Image(bar, "Session kind", PendantUi.ButtonColour);
-        PendantUi.Size(_kindBadge, 150);
-        _kindLabel = PendantUi.Label(_kindBadge.transform, "NO ROBOT", 22, -1, TextAlignmentOptions.Center);
+        PendantUi.Size(_kindBadge, 120);
+        _kindLabel = PendantUi.Label(_kindBadge.transform, "-", 20, -1, TextAlignmentOptions.Center);
         PendantUi.Stretch(_kindLabel.rectTransform);
         _kindLabel.fontStyle = FontStyles.Bold;
 
-        _modeLabel = PendantUi.Label(bar, "Waiting for the robot.", 20);
-        _controlLabel = PendantUi.Label(bar, "", 18, 170, TextAlignmentOptions.MidlineRight, PendantUi.Muted);
-        _takeControlButton = PendantUi.Button(bar, "Take control", 130, () => _session.TakeControlPermission(), null, 18);
-        var stop = PendantUi.Button(bar, "STOP", 130, StopAll, PendantUi.Danger, 28);
-        stop.GetComponentInChildren<TMP_Text>().fontStyle = FontStyles.Bold;
+        _modeLabel = PendantUi.Label(bar, "", 18, 170);
+        _controlLabel = PendantUi.Label(bar, "", 18, 120, TextAlignmentOptions.MidlineLeft, PendantUi.Muted);
+        _messageLabel = PendantUi.Label(bar, "", 17, -1, TextAlignmentOptions.MidlineLeft, PendantUi.Warning);
+        _messageLabel.textWrappingMode = TextWrappingModes.NoWrap;
+        _messageLabel.overflowMode = TextOverflowModes.Ellipsis;
+        _takeControlButton = PendantUi.Button(bar, "Take control", 190, () => _session.TakeControlPermission(), null, 16);
+        _recoverButton = PendantUi.Button(bar, "Recover", 110, Recover, PendantUi.Warning, 18);
 
-        var messages = PendantUi.Row(parent, "Messages", 36, 8);
-        _messageLabel = PendantUi.Label(messages, "", 18, -1, TextAlignmentOptions.MidlineLeft, PendantUi.Warning);
-        _recoverButton = PendantUi.Button(messages, "Recover", 120, Recover, PendantUi.Warning, 18);
+        // STOP is never disabled: the server accepts robot:stop from everyone, also without control or in an error.
+        var stop = PendantUi.Button(bar, "STOP", 120, StopAll, PendantUi.Danger, 28);
+        stop.GetComponentInChildren<TMP_Text>().fontStyle = FontStyles.Bold;
     }
 
     private void BuildTabs(Transform parent)
@@ -276,62 +310,130 @@ public class PendantTablet : MonoBehaviour
             _tabButtons[tab] = PendantUi.Button(row, tab.ToString(), -1, () => ShowTab(tab));
     }
 
-    private GameObject Page(Transform body, string name)
+    private static GameObject Page(Transform body, string name)
     {
         var page = PendantUi.Stretch(PendantUi.Column(body, name, 6));
         return page.gameObject;
     }
 
-    private GameObject BuildJointPage(Transform body)
+    /// <summary>A pair (or more) of buttons of which one is the current choice.</summary>
+    private void Segment(Transform row, float width, params (string label, Func<bool> selected, Action choose)[] options)
     {
-        var page = Page(body, "Joints");
+        foreach (var (label, selected, choose) in options)
+        {
+            var button = PendantUi.Button(row, label, width, choose, null, 18);
+            _segments.Add((button, selected));
+        }
+    }
+
+    // ---------------------------------------------------------------- jog page
+
+    private GameObject BuildJogPage(Transform body)
+    {
+        var page = Page(body, "Jog");
+        var content = PendantUi.Row(page.transform, "Content", -1, 12);
+        PendantUi.Size(content, -1, -1, 1, 1);
+
+        // left: the options
+        var options = PendantUi.Column(content, "Options", 8);
+        PendantUi.Size(options, 190);
+        var modeRow = PendantUi.Row(options, "Mode", 48, 4);
+        Segment(modeRow, 93,
+            ("Joint", () => !_cartesian, () => SetCartesian(false)),
+            ("Cartesian", () => _cartesian, () => SetCartesian(true)));
+        _frameRow = PendantUi.Row(options, "Frame", 48, 4).gameObject;
+        Segment(_frameRow.transform, 93,
+            ("Base", () => _jogger.frame == PendantJogger.Frame.Base, () => SetFrame(PendantJogger.Frame.Base)),
+            ("Tool", () => _jogger.frame == PendantJogger.Frame.Tool, () => SetFrame(PendantJogger.Frame.Tool)));
+        var holdRow = PendantUi.Row(options, "Hold or step", 48, 4);
+        Segment(holdRow, 93,
+            ("Hold", () => !_jogger.stepMode, () => SetStepMode(false)),
+            ("Step", () => _jogger.stepMode, () => SetStepMode(true)));
+        _linearStepRow = PendantUi.Row(options, "Step length", 44, 4).gameObject;
+        Segment(_linearStepRow.transform, 61,
+            ("1 mm", () => _jogger.linearStep == 0, () => _jogger.linearStep = 0),
+            ("5 mm", () => _jogger.linearStep == 1, () => _jogger.linearStep = 1),
+            ("1 cm", () => _jogger.linearStep == 2, () => _jogger.linearStep = 2));
+        _angleStepRow = PendantUi.Row(options, "Step angle", 44, 4).gameObject;
+        Segment(_angleStepRow.transform, 93,
+            ("1°", () => _jogger.angleStep == 0, () => _jogger.angleStep = 0),
+            ("5°", () => _jogger.angleStep == 1, () => _jogger.angleStep = 1));
+
+        // right: the jog buttons
+        var right = PendantUi.Rect(content, "Buttons");
+        PendantUi.Size(right, -1, -1, 1, 1);
+        _jointArea = BuildJointArea(right);
+        _cartesianArea = BuildCartesianArea(right);
+
+        // bottom: speed
+        var speed = PendantUi.Row(page.transform, "Speed", 44, 10);
+        PendantUi.Label(speed, "Speed", 18, 70);
+        var slider = PendantUi.Slider(speed, -1, 0.05f, 1f, _jogger.speed, v => _jogger.speed = v);
+        PendantUi.Size(slider, -1, -1, 1);
+        _speedValue = PendantUi.Label(speed, "", 18, 64, TextAlignmentOptions.MidlineRight);
+        return page;
+    }
+
+    private GameObject BuildJointArea(Transform parent)
+    {
+        var area = PendantUi.Stretch(PendantUi.Column(parent, "Joints", 6));
         for (var i = 0; i < MaxJoints; i++)
         {
-            var row = PendantUi.Row(page.transform, $"J{i + 1}", 44, 8);
+            var row = PendantUi.Row(area, $"J{i + 1}", 64, 8);
             PendantUi.Label(row, $"J{i + 1}", 22, 50);
-            HoldButton(row, "-", RobotJogModeEnum.Joint, i, -1);
-            _jointValues.Add(PendantUi.Label(row, "-", 20, 100, TextAlignmentOptions.MidlineRight));
+            HoldButton(row, "-", RobotJogModeEnum.Joint, i, -1, 90);
 
-            var bar = PendantUi.Image(row, "Range", PendantUi.Panel);
-            PendantUi.Size(bar, -1, -1, 1);
+            // the value, with a thin range bar under it
+            var middle = PendantUi.Column(row, "Value", 2);
+            PendantUi.Size(middle, -1, -1, 1);
+            var value = PendantUi.Label(middle, "-", 20, -1, TextAlignmentOptions.Center);
+            PendantUi.Size(value, -1, 38, 1);
+            _jointValues.Add(value);
+            var bar = PendantUi.Image(middle, "Range", PendantUi.Panel);
+            PendantUi.Size(bar, -1, 10, 1);
             var marker = PendantUi.Image(bar.transform, "Position", PendantUi.Selected);
-            var markerRect = marker.rectTransform;
-            markerRect.anchorMin = new Vector2(0.5f, 0.1f);
-            markerRect.anchorMax = new Vector2(0.5f, 0.9f);
-            markerRect.sizeDelta = new Vector2(8, 0);
-            _jointMarkers.Add(markerRect);
+            marker.rectTransform.anchorMin = new Vector2(0.5f, 0);
+            marker.rectTransform.anchorMax = new Vector2(0.5f, 1);
+            marker.rectTransform.sizeDelta = new Vector2(8, 0);
+            _jointMarkers.Add(marker.rectTransform);
             _jointMarkerImages.Add(marker);
 
-            HoldButton(row, "+", RobotJogModeEnum.Joint, i, 1);
+            HoldButton(row, "+", RobotJogModeEnum.Joint, i, 1, 90);
             _jointRows.Add(row.gameObject);
         }
 
-        return page;
+        return area.gameObject;
     }
 
-    private GameObject BuildCartesianPage(Transform body)
+    private GameObject BuildCartesianArea(Transform parent)
     {
-        var page = Page(body, "Cartesian");
-        PendantUi.Label(page.transform, "TCP (fr3_hand_tcp) in the base frame (fr3_link0). " +
-                                        "Base or Tool below sets the directions the buttons move in.", 17, -1,
-            TextAlignmentOptions.MidlineLeft, PendantUi.Muted);
-        for (var i = 0; i < 6; i++)
+        var area = PendantUi.Stretch(PendantUi.Row(parent, "Cartesian", -1, 12));
+        area.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.UpperLeft;
+        area.GetComponent<HorizontalLayoutGroup>().childForceExpandHeight = false;
+        for (var block = 0; block < 2; block++)
         {
-            var row = PendantUi.Row(page.transform, CartesianAxes[i], 50, 8);
-            PendantUi.Label(row, CartesianAxes[i], 22, 50);
-            HoldButton(row, "-", RobotJogModeEnum.Cartesian, i, -1);
-            _cartesianValues.Add(PendantUi.Label(row, "-", 20, 150, TextAlignmentOptions.Center));
-            HoldButton(row, "+", RobotJogModeEnum.Cartesian, i, 1);
-            PendantUi.Label(row, i < 3 ? "mm" : "° (roll, pitch, yaw)", 17, -1, TextAlignmentOptions.MidlineLeft,
-                PendantUi.Muted);
+            var column = PendantUi.Column(area, block == 0 ? "Move" : "Turn", 8);
+            PendantUi.Size(column, -1, -1, 1);
+            PendantUi.Label(column, block == 0 ? "Move (TCP position, mm)" : "Turn (about the TCP)", 17, -1,
+                TextAlignmentOptions.MidlineLeft, PendantUi.Muted);
+            for (var i = block * 3; i < block * 3 + 3; i++)
+            {
+                var row = PendantUi.Row(column, CartesianAxes[i], 80, 6);
+                PendantUi.Label(row, CartesianAxes[i], 20, 36);
+                HoldButton(row, "-", RobotJogModeEnum.Cartesian, i, -1, 75);
+                // Rotations show no value: roll at the ready pose is exactly 180° and would flip sign.
+                var value = PendantUi.Label(row, "", 18, 80, TextAlignmentOptions.Center);
+                if (i < 3) _translationValues.Add(value);
+                HoldButton(row, "+", RobotJogModeEnum.Cartesian, i, 1, 75);
+            }
         }
 
-        return page;
+        return area.gameObject;
     }
 
-    private void HoldButton(Transform row, string text, RobotJogModeEnum mode, int axis, int direction)
+    private void HoldButton(Transform row, string text, RobotJogModeEnum mode, int axis, int direction, float width)
     {
-        var button = PendantUi.Button(row, text, 80, null, null, 30);
+        var button = PendantUi.Button(row, text, width, null, null, 32);
         var hold = button.gameObject.AddComponent<PendantHoldButton>();
         hold.jogger = _jogger;
         hold.mode = mode;
@@ -340,90 +442,110 @@ public class PendantTablet : MonoBehaviour
         _jogButtons.Add(button);
     }
 
+    private void SetCartesian(bool cartesian)
+    {
+        _jogger.ReleaseAll();
+        _cartesian = cartesian;
+    }
+
+    private void SetFrame(PendantJogger.Frame frame)
+    {
+        _jogger.ReleaseAll();
+        _jogger.frame = frame;
+    }
+
+    private void SetStepMode(bool step)
+    {
+        _jogger.ReleaseAll();
+        _jogger.stepMode = step;
+    }
+
+    // ---------------------------------------------------------------- poses page
+
     private GameObject BuildPosesPage(Transform body)
     {
         var page = Page(body, "Poses");
-        var top = PendantUi.Row(page.transform, "Top", 44, 6);
-        PendantUi.Button(top, "Save current pose", 210, SaveCurrentPose, PendantUi.Good);
-        PendantUi.Label(top, "", 18);
+        var top = PendantUi.Row(page.transform, "Top", 46, 6);
+        PendantUi.Button(top, "Save current pose", 220, SaveCurrentPose, PendantUi.Good);
+        PendantUi.Label(top, "Go:", 18, 40, TextAlignmentOptions.MidlineRight);
+        Segment(top, 90,
+            ("joints", () => !_goLinear, () => SetGoLinear(false)),
+            ("line", () => _goLinear, () => SetGoLinear(true)));
+        PendantUi.Label(top, "", 16);
         PendantUi.Button(top, "<", 50, () => { _posePage--; RefreshLists(); });
-        _posePageLabel = PendantUi.Label(top, "", 18, 90, TextAlignmentOptions.Center);
+        _posePageLabel = PendantUi.Label(top, "", 17, 70, TextAlignmentOptions.Center);
         PendantUi.Button(top, ">", 50, () => { _posePage++; RefreshLists(); });
 
         for (var i = 0; i < ListRows; i++)
         {
             var index = i;
-            var row = PendantUi.Row(page.transform, $"Pose row {i}", 38, 0);
-            var button = PendantUi.Button(row, "", -1, () => SelectPose(index), null, 18);
-            button.GetComponentInChildren<TMP_Text>().alignment = TextAlignmentOptions.MidlineLeft;
-            _poseRows.Add(button);
+            var row = PendantUi.Row(page.transform, $"Pose row {i}", 52, 6);
+            var nameBox = PendantUi.Image(row, "Name", PendantUi.Panel);
+            PendantUi.Size(nameBox, -1, -1, 1);
+            var name = PendantUi.Label(nameBox.transform, "", 18);
+            PendantUi.Stretch(name.rectTransform, 8);
+            name.textWrappingMode = TextWrappingModes.NoWrap;
+            var go = PendantUi.Button(row, "Go", 120, () => GoPressed(index), null, 18);
+            var add = PendantUi.Button(row, "+ Seq", 100, () => AddPoseStepFromRow(index), null, 18);
+            var more = PendantUi.Button(row, "...", 60, () => EditPose(index), null, 18);
+            _poseRows.Add((row.gameObject, name, go, add, more));
         }
 
-        var rename = PendantUi.Row(page.transform, "Rename", 42, 6);
-        _renameInput = PendantUi.Input(rename, -1, "");
-        PendantUi.Button(rename, "Rename", 120, RenamePose);
-        _deleteButton = PendantUi.Button(rename, "Delete", 110, DeletePose, PendantUi.Danger);
-
-        var go = PendantUi.Row(page.transform, "Go", 46, 6);
-        _poseMotionButton = PendantUi.Button(go, "By joints", 170, () => { _poseLinear = !_poseLinear; HideGhost(); });
-        _previewButton = PendantUi.Button(go, "Preview", 140, PreviewPose);
-        _goButton = PendantUi.Button(go, "Go", 140, GoToPose, PendantUi.Good);
-        PendantUi.Button(go, "Add to program", -1, () => AddPoseStep(_poseLinear));
+        var edit = PendantUi.Row(page.transform, "Edit", 46, 6);
+        _renameInput = PendantUi.Input(edit, -1, "");
+        PendantUi.Button(edit, "Rename", 110, RenamePose);
+        _deleteButton = PendantUi.Button(edit, "Delete", 100, DeletePose, PendantUi.Danger);
+        PendantUi.Button(edit, "Close", 90, () => { _editPose = null; RefreshLists(); });
+        _editRow = edit.gameObject;
+        _editRow.SetActive(false);
         return page;
     }
 
-    private GameObject BuildProgramPage(Transform body)
+    private void SetGoLinear(bool linear)
     {
-        var page = Page(body, "Program");
-        var top = PendantUi.Row(page.transform, "Top", 40, 6);
-        PendantUi.Button(top, "+ Joints", 104, () => AddPoseStep(false), null, 17);
-        PendantUi.Button(top, "+ Line", 90, () => AddPoseStep(true), null, 17);
-        PendantUi.Button(top, "+ Open", 90, () => AddStep(new PendantStep { kind = PendantStepKind.GripperOpen }), null, 17);
-        PendantUi.Button(top, "+ Close", 90, () => AddStep(new PendantStep { kind = PendantStepKind.GripperClose }), null, 17);
-        PendantUi.Button(top, "+ Grasp", 96, () => AddStep(new PendantStep { kind = PendantStepKind.GripperGrasp }), null, 17);
-        PendantUi.Button(top, "+ Wait", 86, () => AddStep(new PendantStep { kind = PendantStepKind.Wait, seconds = 1 }), null, 17);
-        PendantUi.Button(top, "<", 44, () => { _stepPage--; RefreshLists(); });
-        _stepPageLabel = PendantUi.Label(top, "", 16, 60, TextAlignmentOptions.Center);
-        PendantUi.Button(top, ">", 44, () => { _stepPage++; RefreshLists(); });
+        _goLinear = linear;
+        HideGhost();
+    }
 
+    // ---------------------------------------------------------------- sequence page
+
+    private GameObject BuildSequencePage(Transform body)
+    {
+        var page = Page(body, "Sequence");
         for (var i = 0; i < ListRows; i++)
         {
             var index = i;
-            var row = PendantUi.Row(page.transform, $"Step row {i}", 34, 0);
-            var button = PendantUi.Button(row, "", -1, () => SelectStep(index), null, 18);
+            var row = PendantUi.Row(page.transform, $"Step row {i}", 46, 0);
+            var button = PendantUi.Button(row, "", -1, () => StepRowPressed(index), null, 18);
             button.GetComponentInChildren<TMP_Text>().alignment = TextAlignmentOptions.MidlineLeft;
             _stepRows.Add(button);
         }
 
-        var edit = PendantUi.Row(page.transform, "Edit", 40, 6);
-        PendantUi.Button(edit, "Up", 70, () => MoveStep(-1));
-        PendantUi.Button(edit, "Down", 80, () => MoveStep(1));
-        PendantUi.Button(edit, "Wait -", 100, () => ChangeWait(-0.5));
-        PendantUi.Button(edit, "Wait +", 100, () => ChangeWait(0.5));
-        PendantUi.Button(edit, "Remove step", 150, RemoveStep, PendantUi.Danger);
+        var add = PendantUi.Row(page.transform, "Add", 46, 6);
+        _addPoseButton = PendantUi.Button(add, "+ Pose", 110, TogglePosePicker, PendantUi.Good, 18);
+        PendantUi.Button(add, "+ Open", 100, () => AddStep(new PendantStep { kind = PendantStepKind.GripperOpen }), null, 18);
+        PendantUi.Button(add, "+ Close", 100, () => AddStep(new PendantStep { kind = PendantStepKind.GripperClose }), null, 18);
+        PendantUi.Button(add, "+ Grasp", 100, () => AddStep(new PendantStep { kind = PendantStepKind.GripperGrasp }), null, 18);
+        PendantUi.Button(add, "+ Wait", 90, () => AddStep(new PendantStep { kind = PendantStepKind.Wait, seconds = 1 }), null, 18);
+        PendantUi.Label(add, "", 16);
+        PendantUi.Button(add, "<", 50, () => { _stepPage--; RefreshLists(); });
+        _stepPageLabel = PendantUi.Label(add, "", 17, 70, TextAlignmentOptions.Center);
+        PendantUi.Button(add, ">", 50, () => { _stepPage++; RefreshLists(); });
+
+        var edit = PendantUi.Row(page.transform, "Edit", 46, 6);
+        PendantUi.Button(edit, "Up", 80, () => MoveStep(-1));
+        PendantUi.Button(edit, "Down", 90, () => MoveStep(1));
+        PendantUi.Button(edit, "Remove", 110, RemoveStep, PendantUi.Danger);
+        _motionButton = PendantUi.Button(edit, "", 160, ToggleStepMotion);
+        _waitLessButton = PendantUi.Button(edit, "Wait -", 100, () => ChangeWait(-0.5));
+        _waitMoreButton = PendantUi.Button(edit, "Wait +", 100, () => ChangeWait(0.5));
 
         var run = PendantUi.Row(page.transform, "Run", 46, 6);
-        PendantUi.Button(run, "Run", 110, RunProgram, PendantUi.Good);
-        PendantUi.Button(run, "One step", 130, StepProgram);
-        PendantUi.Button(run, "To start", 120, () => _runner.Rewind());
+        PendantUi.Button(run, "Run", 120, () => StartSequence(true), PendantUi.Good);
+        PendantUi.Button(run, "Step", 120, () => StartSequence(false));
+        PendantUi.Button(run, "Stop", 120, () => _runner.Stop("Sequence stopped."), PendantUi.Danger);
         _runnerLabel = PendantUi.Label(run, "", 17, -1, TextAlignmentOptions.MidlineLeft, PendantUi.Muted);
         return page;
-    }
-
-    private void BuildFooter(Transform parent)
-    {
-        var row = PendantUi.Row(parent, "Footer", 48, 8);
-        PendantUi.Label(row, "Speed", 18, 60);
-        PendantUi.Slider(row, 190, 0.05f, 1f, _jogger.speed, v => _jogger.speed = v);
-        _speedValue = PendantUi.Label(row, "", 18, 56);
-        _stepModeButton = PendantUi.Button(row, "", 140, () => { _jogger.ReleaseAll(); _jogger.stepMode = !_jogger.stepMode; }, null, 18);
-        _linearStepButton = PendantUi.Button(row, "", 90, () => _jogger.linearStep = (_jogger.linearStep + 1) % PendantJogger.LinearSteps.Length, null, 18);
-        _angleStepButton = PendantUi.Button(row, "", 70, () => _jogger.angleStep = (_jogger.angleStep + 1) % PendantJogger.AngleSteps.Length, null, 18);
-        _frameButton = PendantUi.Button(row, "", 120, () =>
-        {
-            _jogger.ReleaseAll();
-            _jogger.frame = _jogger.frame == PendantJogger.Frame.Base ? PendantJogger.Frame.Tool : PendantJogger.Frame.Base;
-        }, null, 18);
     }
 
     // ================================================================ updating
@@ -433,8 +555,8 @@ public class PendantTablet : MonoBehaviour
         _jogger.ReleaseAll();
         _tab = tab;
         foreach (var pair in _pages) pair.Value.SetActive(pair.Key == tab);
-        foreach (var pair in _tabButtons) PendantUi.SetButton(pair.Value, null, pair.Key == tab ? PendantUi.Selected : PendantUi.ButtonColour);
-        if (tab != Tab.Poses) HideGhost();
+        HideGhost();
+        _pickingPose = false;
         RefreshLists();
     }
 
@@ -443,56 +565,58 @@ public class PendantTablet : MonoBehaviour
         var description = _session.RobotDescription;
         var state = _session.RobotState;
         UpdateStatus(description, state);
-        UpdateFooter();
 
-        var blocker = _jogger.Blocker();
-        foreach (var b in _jogButtons) b.interactable = blocker == null;
+        foreach (var pair in _tabButtons)
+            PendantUi.SetButton(pair.Value, null, pair.Key == _tab ? PendantUi.Selected : PendantUi.ButtonColour);
+        foreach (var (button, selected) in _segments)
+            PendantUi.SetButton(button, null, selected() ? PendantUi.Selected : PendantUi.ButtonColour);
 
-        if (state?.Q != null && description != null)
-        {
-            if (_tab == Tab.Joints) UpdateJoints(description, state);
-            if (_tab == Tab.Cartesian) UpdateCartesian(state);
-        }
-
-        if (_tab == Tab.Poses) UpdatePoseButtons(state);
-        if (_tab == Tab.Program && _runnerLabel != null) _runnerLabel.text = _runner.Message;
+        if (_tab == Tab.Jog) UpdateJog(description, state);
+        if (_tab == Tab.Poses) UpdatePoses(state);
+        if (_tab == Tab.Sequence) UpdateSequence();
     }
 
     private void UpdateStatus(RobotDescriptionOut description, RobotStateOut state)
     {
+        var frame = FrameDefault;
         if (description == null)
         {
-            _kindLabel.text = "NO ROBOT";
+            _kindLabel.text = "-";
             _kindBadge.color = PendantUi.ButtonColour;
         }
         else if (GhostParts.IsRehearsal(description))
         {
             _kindLabel.text = "REHEARSAL";
-            _kindBadge.color = PendantUi.Warning;
+            _kindBadge.color = frame = PendantUi.Warning;
         }
         else if (description.SessionKind == RobotSessionKindEnum.Physical)
         {
-            _kindLabel.text = "REAL ROBOT";
-            _kindBadge.color = PendantUi.Danger;
+            _kindLabel.text = "REAL";
+            _kindBadge.color = frame = PendantUi.Danger;
         }
         else
         {
-            _kindLabel.text = "SIMULATOR";
+            _kindLabel.text = "SIM";
             _kindBadge.color = PendantUi.Good;
         }
 
+        _border.color = frame;
+        if (_backMaterial != null) _backMaterial.color = frame;
+
         // Moving or not comes from the mode, never from dq (the simulator reports dq noise while still).
         // After release the arm brakes for up to about 0.5 s while the mode is still "jogging".
-        _modeLabel.text = state == null ? "Waiting for the robot."
-            : state.Mode == "jogging" && !_jogger.Holding ? "Mode: jogging (stopping...)"
-            : $"Mode: {state.Mode}";
+        _modeLabel.text = state == null ? "No robot"
+            : state.Mode == "jogging" && !_jogger.Holding ? "stopping..."
+            : state.Mode;
 
         var owner = _session.PendantOwner;
         var mine = !string.IsNullOrEmpty(owner) && owner == _session.ClientId;
-        _controlLabel.text = string.IsNullOrEmpty(owner) ? "Nobody has control"
-            : mine ? "You have control"
-            : $"{(_playerNames.TryGetValue(owner, out var name) ? name : "Someone else")} has control";
-        _takeControlButton.gameObject.SetActive(!mine);
+        var ownerName = string.IsNullOrEmpty(owner) ? null
+            : _playerNames.TryGetValue(owner, out var name) && !string.IsNullOrEmpty(name) ? name : "someone";
+        _controlLabel.text = string.IsNullOrEmpty(owner) ? "Control: open" : mine ? "Control: you" : $"Control: {ownerName}";
+        var otherHasControl = !string.IsNullOrEmpty(owner) && !mine;
+        _takeControlButton.gameObject.SetActive(otherHasControl);
+        if (otherHasControl) PendantUi.SetButton(_takeControlButton, $"Take from {ownerName}");
 
         // An error: students ask the instructor; Recover only where anyone may use it (the simulator).
         var error = state?.Mode == "error";
@@ -500,71 +624,63 @@ public class PendantTablet : MonoBehaviour
         _recoverButton.gameObject.SetActive(error && !physical);
         if (error)
         {
-            _messageLabel.text = (string.IsNullOrEmpty(state.Error) ? "Robot error." : $"Robot error: {state.Error}.") +
-                                 (physical ? " Ask the instructor." : "");
+            _messageLabel.text = (string.IsNullOrEmpty(state.Error) ? "Robot error" : $"Error: {state.Error}") +
+                                 (physical ? " - ask the instructor." : "");
             _messageLabel.color = PendantUi.Danger;
         }
         else
         {
             var recent = Time.unscaledTime - _jogger.MessageTime < MessageSeconds;
-            _messageLabel.text = recent ? _jogger.Message : GhostParts.ExecuteBlocker(_session) ?? "";
+            _messageLabel.text = recent ? _jogger.Message : _jogger.Blocker() ?? "";
             _messageLabel.color = PendantUi.Warning;
         }
     }
 
-    private void UpdateFooter()
+    private void UpdateJog(RobotDescriptionOut description, RobotStateOut state)
     {
+        _jointArea.SetActive(!_cartesian);
+        _cartesianArea.SetActive(_cartesian);
+        _frameRow.SetActive(_cartesian);
+        _linearStepRow.SetActive(_jogger.stepMode && _cartesian);
+        _angleStepRow.SetActive(_jogger.stepMode);
         _speedValue.text = $"{_jogger.speed:P0}";
-        PendantUi.SetButton(_stepModeButton, _jogger.stepMode ? "Mode: step" : "Mode: hold",
-            _jogger.stepMode ? PendantUi.Selected : PendantUi.ButtonColour);
-        PendantUi.SetButton(_linearStepButton, _jogger.LinearStepMetres >= 0.01 ? "1 cm" : $"{_jogger.LinearStepMetres * 1000:0} mm");
-        PendantUi.SetButton(_angleStepButton, $"{_jogger.AngleStepDegrees:0}°");
-        _linearStepButton.gameObject.SetActive(_jogger.stepMode && _tab == Tab.Cartesian);
-        _angleStepButton.gameObject.SetActive(_jogger.stepMode && _tab is Tab.Cartesian or Tab.Joints);
-        PendantUi.SetButton(_frameButton, $"Frame: {_jogger.frame}");
-        _frameButton.gameObject.SetActive(_tab == Tab.Cartesian);
-    }
 
-    private void UpdateJoints(RobotDescriptionOut description, RobotStateOut state)
-    {
-        for (var i = 0; i < MaxJoints && i < state.Q.Count; i++)
+        var blocker = _jogger.Blocker();
+        foreach (var b in _jogButtons) b.interactable = blocker == null;
+        if (state?.Q == null || description == null) return;
+
+        if (!_cartesian)
         {
-            var q = state.Q[i];
-            _jointValues[i].text = $"{PendantMath.Deg(q):F1}°";
-            if (description.QMin == null || description.QMax == null || i >= description.QMin.Count) continue;
-            double min = description.QMin[i], max = description.QMax[i];
-            var t = (float)Math.Clamp((q - min) / (max - min), 0, 1);
-            _jointMarkers[i].anchorMin = new Vector2(t, 0.1f);
-            _jointMarkers[i].anchorMax = new Vector2(t, 0.9f);
-            var nearLimit = Math.Min(q - min, max - q) < PendantMath.Rad(5);
-            _jointMarkerImages[i].color = nearLimit ? PendantUi.Danger : PendantUi.Selected;
+            for (var i = 0; i < MaxJoints && i < state.Q.Count; i++)
+            {
+                var q = state.Q[i];
+                _jointValues[i].text = $"{PendantMath.Deg(q):F1}°";
+                if (description.QMin == null || description.QMax == null || i >= description.QMin.Count) continue;
+                double min = description.QMin[i], max = description.QMax[i];
+                var t = (float)Math.Clamp((q - min) / (max - min), 0, 1);
+                _jointMarkers[i].anchorMin = new Vector2(t, 0);
+                _jointMarkers[i].anchorMax = new Vector2(t, 1);
+                var nearLimit = Math.Min(q - min, max - q) < PendantMath.Rad(5);
+                _jointMarkerImages[i].color = nearLimit ? PendantUi.Danger : PendantUi.Selected;
+            }
         }
-    }
-
-    private void UpdateCartesian(RobotStateOut state)
-    {
-        if (state.TcpPosition == null || state.TcpPosition.Count < 3) return;
-        for (var i = 0; i < 3; i++) _cartesianValues[i].text = $"{state.TcpPosition[i] * 1000:F1}";
-        if (state.TcpOrientation == null || state.TcpOrientation.Count < 4) return;
-        var rpy = RollPitchYaw(state.TcpOrientation);
-        for (var i = 0; i < 3; i++) _cartesianValues[3 + i].text = $"{PendantMath.Deg(rpy[i]):F1}";
-    }
-
-    /// <summary>Fixed-axis roll, pitch, yaw (R = Rz Ry Rx) of a quaternion [x, y, z, w], for display.</summary>
-    private static double[] RollPitchYaw(IReadOnlyList<double> q)
-    {
-        double x = q[0], y = q[1], z = q[2], w = q[3];
-        var roll = Math.Atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y));
-        var pitch = Math.Asin(Math.Clamp(2 * (w * y - z * x), -1, 1));
-        var yaw = Math.Atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
-        return new[] { roll, pitch, yaw };
+        else if (state.TcpPosition != null && state.TcpPosition.Count >= 3)
+        {
+            for (var i = 0; i < 3; i++) _translationValues[i].text = $"{state.TcpPosition[i] * 1000:F1}";
+        }
     }
 
     // ================================================================ poses
 
     private void RefreshLists()
     {
-        if (_poseRows.Count == 0) return;
+        if (!_built) return;
+        RefreshPoseRows();
+        RefreshStepRows();
+    }
+
+    private void RefreshPoseRows()
+    {
         var poses = _store?.Program.poses ?? new List<PendantPose>();
         var pages = Math.Max(1, (poses.Count + ListRows - 1) / ListRows);
         _posePage = Math.Clamp(_posePage, 0, pages - 1);
@@ -572,25 +688,247 @@ public class PendantTablet : MonoBehaviour
         for (var i = 0; i < ListRows; i++)
         {
             var index = _posePage * ListRows + i;
-            var row = _poseRows[i];
-            row.gameObject.SetActive(index < poses.Count || (i == 0 && poses.Count == 0));
-            if (index < poses.Count)
+            var (row, name, go, add, more) = _poseRows[i];
+            var exists = index < poses.Count;
+            row.SetActive(exists || (i == 0 && poses.Count == 0));
+            go.gameObject.SetActive(exists);
+            add.gameObject.SetActive(exists);
+            more.gameObject.SetActive(exists);
+            if (!exists)
             {
-                var pose = poses[index];
-                row.interactable = true;
-                var where = pose.tcpPosition == null ? ""
-                    : $"   ({pose.tcpPosition[0] * 1000:F0}, {pose.tcpPosition[1] * 1000:F0}, {pose.tcpPosition[2] * 1000:F0}) mm";
-                PendantUi.SetButton(row, pose.name + where, pose.name == _selectedPose ? PendantUi.Selected : PendantUi.ButtonColour);
+                name.text = _store == null ? "Waiting for the robot." : "No saved poses yet: jog the robot, then Save current pose.";
+                continue;
+            }
+
+            var pose = poses[index];
+            var where = pose.tcpPosition == null ? ""
+                : $"  ({pose.tcpPosition[0] * 1000:F0}, {pose.tcpPosition[1] * 1000:F0}, {pose.tcpPosition[2] * 1000:F0}) mm";
+            name.text = pose.name + where;
+        }
+
+        if (_store?.Find(_editPose) == null) _editPose = null;
+        _editRow.SetActive(_editPose != null);
+        if (_editPose != null) _renameInput.SetTextWithoutNotify(_editPose);
+    }
+
+    private PendantPose PoseAtRow(int row)
+    {
+        var index = _posePage * ListRows + row;
+        var poses = _store?.Program.poses;
+        return poses != null && index < poses.Count ? poses[index] : null;
+    }
+
+    private void UpdatePoses(RobotStateOut state)
+    {
+        // The preview expires after 5 s or when the robot moves; the ghost goes with it.
+        if (_previewPose != null && !PreviewValid(state)) HideGhost();
+        for (var i = 0; i < ListRows; i++)
+        {
+            var pose = PoseAtRow(i);
+            var go = _poseRows[i].go;
+            if (pose == null) continue;
+            if (pose.name == _planningPose)
+            {
+                PendantUi.SetButton(go, "Planning", PendantUi.ButtonColour);
+                go.interactable = false;
+            }
+            else if (pose.name == _previewPose)
+            {
+                PendantUi.SetButton(go, "Confirm", PendantUi.Good);
+                go.interactable = !_moving && Time.unscaledTime - _previewPressTime >= ConfirmDeadTime;
             }
             else
             {
-                row.interactable = false;
-                PendantUi.SetButton(row, _store == null ? "Waiting for the robot." : "No saved poses yet.", PendantUi.Panel);
+                PendantUi.SetButton(go, "Go", PendantUi.ButtonColour);
+                go.interactable = !_moving && _planningPose == null;
             }
         }
+    }
 
-        if (_store?.Find(_selectedPose) == null) _selectedPose = null;
-        _renameInput.SetTextWithoutNotify(_selectedPose ?? "");
+    /// <summary>The ghost shows a pose planned from where the robot still is, within the confirm time.</summary>
+    private bool PreviewValid(RobotStateOut state) =>
+        _previewPose != null && _previewLinear == _goLinear && state?.Q != null &&
+        Time.unscaledTime - _previewPressTime < ConfirmSeconds &&
+        GhostParts.MaxAbsDifference(state.Q, _previewStartQ) < SameJointsTolerance;
+
+    private void SaveCurrentPose()
+    {
+        var state = _session.RobotState;
+        if (_store == null || state?.Q == null)
+        {
+            _jogger.Say("No robot state yet.");
+            return;
+        }
+
+        var pose = _store.AddPose(state.Q, state.TcpPosition, state.TcpOrientation);
+        _posePage = (_store.Program.poses.Count - 1) / ListRows;
+        _jogger.Say($"Saved {pose.name}.");
+        RefreshLists();
+    }
+
+    /// <summary>Go: the first press shows the ghost; the button then reads Confirm and the second press moves.</summary>
+    private void GoPressed(int row)
+    {
+        var pose = PoseAtRow(row);
+        if (pose == null) return;
+        if (pose.name == _previewPose && PreviewValid(_session.RobotState))
+        {
+            if (Time.unscaledTime - _previewPressTime < ConfirmDeadTime) return; // a double tap
+            ConfirmGo(pose);
+        }
+        else
+        {
+            PreviewPose(pose);
+        }
+    }
+
+    private async void PreviewPose(PendantPose pose)
+    {
+        var state = _session.RobotState;
+        if (state?.Q == null) return;
+        var blocker = _jogger.Blocker();
+        if (blocker != null)
+        {
+            _jogger.Say(blocker);
+            return;
+        }
+
+        var linear = _goLinear;
+        var target = PendantSequenceRunner.TargetFor(pose, linear, out var why);
+        if (target == null)
+        {
+            _jogger.Say(why);
+            return;
+        }
+
+        HideGhost();
+        _planningPose = pose.name;
+        _previewPressTime = Time.unscaledTime;
+        var startQ = new List<double>(state.Q);
+        var ack = await _session.PreviewRobot(target);
+        if (this == null) return;
+        var stillWanted = _planningPose == pose.name && linear == _goLinear && _tab == Tab.Poses;
+        _planningPose = null;
+        if (!stillWanted) return;
+        if (!ack.Ok || ack.Result == null)
+        {
+            _jogger.Say(ack.Error ?? "No preview from the robot.");
+            return;
+        }
+
+        var result = ack.Result;
+        if (result.Status is RobotResultStatusEnum.Rejected or RobotResultStatusEnum.Aborted || result.QGoal == null)
+        {
+            _jogger.Say(PendantJogger.Describe(result));
+            return;
+        }
+
+        if (_ghost != null)
+        {
+            _ghost.SetJoints(result.QGoal);
+            _ghost.SetFingers(state.GripperWidth);
+            _ghost.Visible = true;
+        }
+
+        _previewPose = pose.name;
+        _previewLinear = linear;
+        _previewStartQ = startQ;
+        _jogger.Say($"The ghost shows {pose.name}. Press Confirm within 5 s to move there.");
+    }
+
+    /// <summary>Preview then Confirm is the two-press rule for Go, also on REHEARSAL and REAL.</summary>
+    private async void ConfirmGo(PendantPose pose)
+    {
+        var blocker = _jogger.Blocker();
+        if (blocker != null)
+        {
+            _jogger.Say(blocker);
+            return;
+        }
+
+        var target = PendantSequenceRunner.TargetFor(pose, _previewLinear, out _);
+        HideGhost();
+        _moving = true;
+        var ack = await _session.MoveRobot(target, _jogger.speed);
+        _moving = false;
+        if (this == null) return;
+        if (!ack.Ok) _jogger.Say(ack.Error);
+        else if (ack.Result?.Status == RobotResultStatusEnum.Rejected) _jogger.Say(PendantJogger.Describe(ack.Result));
+        else _jogger.Say($"Moving to {pose.name}.");
+    }
+
+    private void HideGhost()
+    {
+        _previewPose = null;
+        _planningPose = null;
+        if (_ghost != null) _ghost.Visible = false;
+    }
+
+    private void EditPose(int row)
+    {
+        var pose = PoseAtRow(row);
+        if (pose == null) return;
+        _editPose = _editPose == pose.name ? null : pose.name;
+        RefreshLists();
+    }
+
+    private void RenamePose()
+    {
+        var pose = _store?.Find(_editPose);
+        if (pose == null) return;
+        if (!_store.Rename(pose, _renameInput.text))
+        {
+            _jogger.Say("That name is empty or already used.");
+            return;
+        }
+
+        if (_previewPose == _editPose) HideGhost();
+        _editPose = pose.name;
+        RefreshLists();
+    }
+
+    private void DeletePose()
+    {
+        var pose = _store?.Find(_editPose);
+        if (pose == null) return;
+        if (!_jogger.Confirmed(_deleteButton, $"Press Delete again to delete {pose.name} (and its sequence steps).")) return;
+        if (_previewPose == pose.name) HideGhost();
+        _editPose = null;
+        _store.Delete(pose);
+        _jogger.Say($"Deleted {pose.name}.");
+    }
+
+    private void AddPoseStepFromRow(int row)
+    {
+        var pose = PoseAtRow(row);
+        if (pose == null) return;
+        AddStep(new PendantStep { kind = _goLinear ? PendantStepKind.MoveLinear : PendantStepKind.MoveJoints, pose = pose.name },
+            atEnd: true);
+    }
+
+    // ================================================================ sequence
+
+    private void RefreshStepRows()
+    {
+        if (_pickingPose)
+        {
+            // The step list shows the saved poses to pick from.
+            var poses = _store?.Program.poses ?? new List<PendantPose>();
+            var pages = Math.Max(1, (poses.Count + ListRows - 1) / ListRows);
+            _stepPage = Math.Clamp(_stepPage, 0, pages - 1);
+            _stepPageLabel.text = $"{_stepPage + 1} / {pages}";
+            for (var i = 0; i < ListRows; i++)
+            {
+                var index = _stepPage * ListRows + i;
+                var row = _stepRows[i];
+                row.gameObject.SetActive(index < poses.Count || i == 0);
+                row.interactable = index < poses.Count;
+                PendantUi.SetButton(row, index < poses.Count ? $"   Pick: {poses[index].name}" : "No saved poses yet (Poses tab).",
+                    index < poses.Count ? PendantUi.ButtonColour : PendantUi.Panel);
+            }
+
+            return;
+        }
 
         var steps = _store?.Program.steps ?? new List<PendantStep>();
         var stepPages = Math.Max(1, (steps.Count + ListRows - 1) / ListRows);
@@ -606,7 +944,7 @@ public class PendantTablet : MonoBehaviour
             {
                 row.interactable = true;
                 var running = _runner.State != PendantSequenceRunner.RunState.Idle && index == _runner.Current;
-                var next = _runner.State == PendantSequenceRunner.RunState.Idle && index == _runner.Current;
+                var next = _runner.State == PendantSequenceRunner.RunState.Idle && index == _runner.Current && steps.Count > 1;
                 var marker = running ? "> " : next ? "- " : "   ";
                 PendantUi.SetButton(row, $"{marker}{index + 1}. {steps[index].Describe()}",
                     index == _selectedStep ? PendantUi.Selected : running ? PendantUi.Good : PendantUi.ButtonColour);
@@ -614,185 +952,68 @@ public class PendantTablet : MonoBehaviour
             else
             {
                 row.interactable = false;
-                PendantUi.SetButton(row, "No steps yet: save poses, then add steps above.", PendantUi.Panel);
+                PendantUi.SetButton(row, "No steps yet: + Pose, or + Seq on the Poses tab.", PendantUi.Panel);
             }
         }
     }
 
-    private void SelectPose(int row)
+    private void UpdateSequence()
     {
-        var index = _posePage * ListRows + row;
-        var poses = _store?.Program.poses;
-        if (poses == null || index >= poses.Count) return;
-        _selectedPose = poses[index].name;
-        HideGhost();
+        _runnerLabel.text = _runner.Message;
+        PendantUi.SetButton(_addPoseButton, _pickingPose ? "Cancel" : "+ Pose", _pickingPose ? PendantUi.ButtonColour : PendantUi.Good);
+
+        var step = _store != null && _selectedStep >= 0 && _selectedStep < _store.Program.steps.Count && !_pickingPose
+            ? _store.Program.steps[_selectedStep]
+            : null;
+        var isMove = step?.kind is PendantStepKind.MoveJoints or PendantStepKind.MoveLinear;
+        _motionButton.gameObject.SetActive(isMove);
+        if (isMove) PendantUi.SetButton(_motionButton, step.kind == PendantStepKind.MoveLinear ? "Motion: line" : "Motion: joints");
+        _waitLessButton.gameObject.SetActive(step?.kind == PendantStepKind.Wait);
+        _waitMoreButton.gameObject.SetActive(step?.kind == PendantStepKind.Wait);
+    }
+
+    private void TogglePosePicker()
+    {
+        if (_runner.State != PendantSequenceRunner.RunState.Idle) return;
+        _pickingPose = !_pickingPose;
+        _stepPage = 0;
         RefreshLists();
     }
 
-    private void SaveCurrentPose()
+    private void StepRowPressed(int row)
     {
-        var state = _session.RobotState;
-        if (_store == null || state?.Q == null)
+        var index = _stepPage * ListRows + row;
+        if (_pickingPose)
         {
-            _jogger.Say("No robot state yet.");
+            var poses = _store?.Program.poses;
+            if (poses == null || index >= poses.Count) return;
+            _pickingPose = false;
+            AddStep(new PendantStep { kind = PendantStepKind.MoveJoints, pose = poses[index].name });
             return;
         }
 
-        var pose = _store.AddPose(state.Q, state.TcpPosition, state.TcpOrientation);
-        _selectedPose = pose.name;
-        _posePage = (_store.Program.poses.Count - 1) / ListRows;
-        _jogger.Say($"Saved {pose.name}.");
+        if (_store == null || index >= _store.Program.steps.Count) return;
+        _selectedStep = _selectedStep == index ? -1 : index;
         RefreshLists();
     }
 
-    private void RenamePose()
+    /// <summary>Adds a step after the selected one, or at the end.</summary>
+    private void AddStep(PendantStep step, bool atEnd = false)
     {
-        var pose = _store?.Find(_selectedPose);
-        if (pose == null) return;
-        if (!_store.Rename(pose, _renameInput.text))
+        if (_store == null) return;
+        if (_runner.State != PendantSequenceRunner.RunState.Idle)
         {
-            _jogger.Say("That name is empty or already used.");
+            _jogger.Say("Stop the sequence first.");
             return;
         }
 
-        _selectedPose = pose.name;
-        RefreshLists();
-    }
-
-    private void DeletePose()
-    {
-        var pose = _store?.Find(_selectedPose);
-        if (pose == null) return;
-        if (!_jogger.Confirmed(_deleteButton, $"Press Delete again to delete {pose.name} (and its program steps).")) return;
-        _store.Delete(pose);
-        _selectedPose = null;
-        HideGhost();
-        _jogger.Say($"Deleted {pose.name}.");
-    }
-
-    private void UpdatePoseButtons(RobotStateOut state)
-    {
-        var selected = _store?.Find(_selectedPose) != null;
-        PendantUi.SetButton(_poseMotionButton, _poseLinear ? "Straight line" : "By joints");
-        _previewButton.interactable = selected && !_busy;
-        _goButton.interactable = selected && !_busy && PreviewCurrent(state);
-        _deleteButton.interactable = selected;
-    }
-
-    /// <summary>The ghost shows the selected pose, planned from where the robot still is.</summary>
-    private bool PreviewCurrent(RobotStateOut state) =>
-        _previewPose != null && _previewPose == _selectedPose && _previewLinear == _poseLinear && state?.Q != null &&
-        GhostParts.MaxAbsDifference(state.Q, _previewStartQ) < SameJointsTolerance;
-
-    private async void PreviewPose()
-    {
-        var pose = _store?.Find(_selectedPose);
-        var state = _session.RobotState;
-        if (pose == null || state?.Q == null) return;
-        var target = PendantSequenceRunner.TargetFor(pose, _poseLinear, out var why);
-        if (target == null)
-        {
-            _jogger.Say(why);
-            return;
-        }
-
-        _busy = true;
-        var startQ = new List<double>(state.Q);
-        var linear = _poseLinear;
-        var ack = await _session.PreviewRobot(target);
-        _busy = false;
-        if (this == null) return;
-        if (!ack.Ok || ack.Result == null)
-        {
-            HideGhost();
-            _jogger.Say(ack.Error ?? "No preview from the robot.");
-            return;
-        }
-
-        var result = ack.Result;
-        if (result.Status is RobotResultStatusEnum.Rejected or RobotResultStatusEnum.Aborted || result.QGoal == null)
-        {
-            HideGhost();
-            _jogger.Say(PendantJogger.Describe(result));
-            return;
-        }
-
-        if (_ghost != null)
-        {
-            _ghost.SetJoints(result.QGoal);
-            _ghost.SetFingers(state.GripperWidth);
-            _ghost.Visible = true;
-        }
-
-        _previewPose = pose.name;
-        _previewLinear = linear;
-        _previewStartQ = startQ;
-        _jogger.Say($"The ghost shows {pose.name}. Press Go to move there.");
-    }
-
-    private async void GoToPose()
-    {
-        var pose = _store?.Find(_selectedPose);
-        if (pose == null || !PreviewCurrent(_session.RobotState)) return;
-        var blocker = _jogger.Blocker();
-        if (blocker != null)
-        {
-            _jogger.Say(blocker);
-            return;
-        }
-
-        if (GhostParts.IsPhysical(_session.RobotDescription) &&
-            !_jogger.Confirmed(_goButton, $"Press Go again within 5 s to move the PHYSICAL robot to {pose.name}."))
-            return;
-
-        var target = PendantSequenceRunner.TargetFor(pose, _poseLinear, out _);
-        _busy = true;
-        var ack = await _session.MoveRobot(target, _jogger.speed);
-        _busy = false;
-        if (this == null) return;
-        HideGhost();
-        if (!ack.Ok) _jogger.Say(ack.Error);
-        else if (ack.Result?.Status == RobotResultStatusEnum.Rejected) _jogger.Say(PendantJogger.Describe(ack.Result));
-        else _jogger.Say($"Moving to {pose.name}.");
-    }
-
-    private void HideGhost()
-    {
-        _previewPose = null;
-        if (_ghost != null) _ghost.Visible = false;
-    }
-
-    // ================================================================ program
-
-    private void AddPoseStep(bool linear)
-    {
-        if (_store?.Find(_selectedPose) == null)
-        {
-            _jogger.Say("Select a saved pose in the Poses tab first.");
-            return;
-        }
-
-        AddStep(new PendantStep { kind = linear ? PendantStepKind.MoveLinear : PendantStepKind.MoveJoints, pose = _selectedPose });
-    }
-
-    private void AddStep(PendantStep step)
-    {
-        if (_store == null || _runner.State != PendantSequenceRunner.RunState.Idle) return;
         var steps = _store.Program.steps;
-        var at = _selectedStep >= 0 && _selectedStep < steps.Count ? _selectedStep + 1 : steps.Count;
+        var at = !atEnd && _selectedStep >= 0 && _selectedStep < steps.Count ? _selectedStep + 1 : steps.Count;
         steps.Insert(at, step);
         _selectedStep = at;
         _stepPage = at / ListRows;
         _store.Save();
-        _jogger.Say($"Added step {at + 1}: {step.Describe()}.");
-    }
-
-    private void SelectStep(int row)
-    {
-        var index = _stepPage * ListRows + row;
-        if (_store == null || index >= _store.Program.steps.Count) return;
-        _selectedStep = _selectedStep == index ? -1 : index;
-        RefreshLists();
+        _jogger.Say($"Sequence step {at + 1}: {step.Describe()}.");
     }
 
     private void MoveStep(int by)
@@ -804,6 +1025,15 @@ public class PendantTablet : MonoBehaviour
         (steps[_selectedStep], steps[to]) = (steps[to], steps[_selectedStep]);
         _selectedStep = to;
         _stepPage = to / ListRows;
+        _store.Save();
+    }
+
+    private void ToggleStepMotion()
+    {
+        if (_store == null || _runner.State != PendantSequenceRunner.RunState.Idle) return;
+        if (_selectedStep < 0 || _selectedStep >= _store.Program.steps.Count) return;
+        var step = _store.Program.steps[_selectedStep];
+        step.kind = step.kind == PendantStepKind.MoveJoints ? PendantStepKind.MoveLinear : PendantStepKind.MoveJoints;
         _store.Save();
     }
 
@@ -825,13 +1055,10 @@ public class PendantTablet : MonoBehaviour
         _store.Save();
     }
 
-    private void RunProgram() => StartProgram(true);
-
-    private void StepProgram() => StartProgram(false);
-
-    private void StartProgram(bool all)
+    private void StartSequence(bool all)
     {
         if (_store == null || _runner.State != PendantSequenceRunner.RunState.Idle) return;
+        _pickingPose = false;
         var blocker = _jogger.Blocker();
         if (blocker != null)
         {
@@ -843,18 +1070,11 @@ public class PendantTablet : MonoBehaviour
             !_jogger.Confirmed(all ? "run" : "step", "Press again within 5 s to run on the PHYSICAL robot."))
             return;
 
-        _runner.OnChanged -= RefreshLists;
-        _runner.OnChanged += RefreshLists;
         if (all) _runner.Run();
         else _runner.StepOnce();
     }
 
-    private void Recover()
-    {
-        RecoverAsync();
-    }
-
-    private async void RecoverAsync()
+    private async void Recover()
     {
         var ack = await _session.RecoverRobot();
         if (this == null) return;
@@ -865,7 +1085,7 @@ public class PendantTablet : MonoBehaviour
     {
         _jogger.ReleaseAll();
         HideGhost();
-        _runner.Stop("Stopped with the Stop button.");
+        _runner.Stop("Stopped with the STOP button.");
         _jogger.Say("Stop sent.");
     }
 }

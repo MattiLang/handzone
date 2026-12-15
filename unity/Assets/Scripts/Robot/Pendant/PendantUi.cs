@@ -65,12 +65,20 @@ public static class PendantUi
         return image;
     }
 
-    public static LayoutElement Size(Component c, float width = -1, float height = -1, float flexibleWidth = -1)
+    /// <summary>
+    /// Fixes an element's size in its layout group. Flexible height is 0 unless given: a row must never take
+    /// leftover height from the page (a forced-expand row otherwise reports flexible height 1).
+    /// </summary>
+    public static LayoutElement Size(Component c, float width = -1, float height = -1, float flexibleWidth = -1,
+        float flexibleHeight = 0)
     {
-        var element = c.gameObject.GetComponent<LayoutElement>() ?? c.gameObject.AddComponent<LayoutElement>();
+        // Not "GetComponent ?? AddComponent": in the Editor a missing component is a fake null that ?? keeps.
+        if (!c.gameObject.TryGetComponent<LayoutElement>(out var element))
+            element = c.gameObject.AddComponent<LayoutElement>();
         if (width >= 0) element.preferredWidth = element.minWidth = width;
         if (height >= 0) element.preferredHeight = element.minHeight = height;
         element.flexibleWidth = flexibleWidth;
+        element.flexibleHeight = flexibleHeight;
         return element;
     }
 
