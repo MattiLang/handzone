@@ -246,7 +246,12 @@ export const init = () => {
 			callback(true, { robot: publicRobotInfo(info), token })
 		}
 
-		socket.on('virtual', (type, callback) => spawnVirtual(type, 'ur', callback))
+		socket.on('virtual', (type, callback) => {
+			spawnVirtual(type, 'ur', callback).catch(e => {
+				logger.error('Could not start a virtual robot', { error: e, user: socket.data.user })
+				if (typeof callback === 'function') callback(false, 'Could not start a virtual robot.')
+			})
+		})
 
 		socket.on('virtual:robot', (payload, callback) => {
 			if (typeof callback !== 'function') return
