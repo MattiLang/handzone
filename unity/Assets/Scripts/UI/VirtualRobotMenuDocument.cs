@@ -40,6 +40,7 @@ public class VirtualRobotMenuDocument : MonoBehaviour
     private Button _returnButton;
     private List<VisualElement> _sessionButtons = new();
     private string _selectionSessionAddress;
+    private bool _creating;
 
     private void Awake()
     {
@@ -87,8 +88,57 @@ public class VirtualRobotMenuDocument : MonoBehaviour
 
     private void OnCreateClicked()
     {
+        var lab = GlobalClient.Instance.SelectedLab;
+        if (lab != null && lab.UsesVirtualModel)
+        {
+            CreateLabSimulator(lab);
+            return;
+        }
+
         GlobalClient.Instance.RequestVirtual();
         MenuController.Instance.HideMenu();
+    }
+
+    /// <summary>Starts this student's own simulator of the lab's model (virtual:robot, about 4 s), then joins it.</summary>
+    private async void CreateLabSimulator(LabDefinition lab)
+    {
+        if (_creating) return;
+        if (lab.virtualModel != "franka_research_3")
+        {
+            Debug.LogWarning($"VirtualRobotMenu: no simulator for model '{lab.virtualModel}'.");
+            return;
+        }
+
+        _creating = true;
+        var createText = _createButton.text;
+        _createButton.text = "Starting your simulator...";
+        _createButton.SetEnabled(false);
+        var success = await GlobalClient.Instance.RequestVirtualRobot(VirtualRobotModelEnum.FrankaResearch3);
+        _creating = false;
+        if (this == null) return;
+        _createButton.SetEnabled(true);
+        if (!success)
+        {
+            _createButton.text = createText;
+            Debug.LogWarning($"VirtualRobotMenu: {GlobalClient.Instance.LastVirtualRobotError}");
+            _createButton.tooltip = GlobalClient.Instance.LastVirtualRobotError;
+            return;
+        }
+
+        _createButton.text = createText;
+        StartCoroutine(Utility.LoadSceneCoroutine("Scenes/Session"));
+        MenuController.Instance.HideMenu();
+    }
+
+    /// <summary>
+    /// Sessions of the selected lab's robot only: FR3 sessions in the FR3 lab, UR sessions in the UR lab.
+    /// A session without a model is a UR session from a server that does not send one.
+    /// </summary>
+    private static bool BelongsToSelectedLab(RobotSession session)
+    {
+        var lab = GlobalClient.Instance != null ? GlobalClient.Instance.SelectedLab : null;
+        if (lab == null) return true;
+        return string.IsNullOrEmpty(session.Model) ? lab.UsesServerVirtualSession : lab.MatchesModel(session.Model);
     }
 
     private void UpdateMenu(SessionsOut receivedSessions)
@@ -98,6 +148,7 @@ public class VirtualRobotMenuDocument : MonoBehaviour
 
         foreach (var receivedSession in receivedSessions.Sessions)
         {
+            if (!BelongsToSelectedLab(receivedSession)) continue;
             var sessionButtonInstance = Resources.Load<VisualTreeAsset>("VirtualRobotMenu/SessionButton").CloneTree();
 
             sessionButtonInstance.Q<Label>("SessionName").text = receivedSession.Name;

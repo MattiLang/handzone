@@ -43,6 +43,12 @@ namespace Schema.Socket.Index
         public string Name { get; set; }
 
         /// <summary>
+        /// The robot model, the same string as RobotDescription.model (e.g. universal_robots_ur, franka_research_3)
+        /// </summary>
+        [JsonProperty("model", NullValueHandling = NullValueHandling.Ignore)]
+        public string Model { get; set; }
+
+        /// <summary>
         /// The session type
         /// </summary>
         [JsonProperty("type")]
