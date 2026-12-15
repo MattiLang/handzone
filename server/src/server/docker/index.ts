@@ -75,8 +75,8 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 		})
 	}
 
-	// request a new virtual polyscope instance, which will be spawned once it is available
-	requestVirtualRobot = async () => {
+	// request a new virtual robot (a URSim polyscope, or a simulated FR3), which will be spawned once it is available
+	requestVirtualRobot = async (model: 'ur' | 'franka' = 'ur') => {
 		logger.info('Requesting virtual robot...')
 
 		// emit a capacity event if the semaphore is full
@@ -98,8 +98,8 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 		}
 
 		// create container
-		logger.info('Creating virtual robot...', { network: env.DOCKER_NETWORK, slot })
-		const container = await this.docker.createContainer({
+		logger.info('Creating virtual robot...', { network: env.DOCKER_NETWORK, slot, model })
+		const container = model === 'franka' ? await this._createFrankaContainer(slot) : await this.docker.createContainer({
 			Image: 'ghcr.io/newmedia-centre/ursim_cb3:3.15.8',
 			HostConfig: {
 				RestartPolicy: { Name: 'always' },
@@ -141,6 +141,28 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 		this.containers.set(name, container)
 		return await container.inspect()
 	}
+
+	/**
+	 * A simulated FR3: the driver with its embedded simulator (drivers/franka/Dockerfile). The driver
+	 * protocol has no authentication, so its port is published on the loopback interface only; the
+	 * server normally reaches it on the shared Docker network.
+	 */
+	_createFrankaContainer = (slot: number) => this.docker.createContainer({
+		Image: env.DOCKER.FRANKA_IMAGE,
+		HostConfig: {
+			RestartPolicy: { Name: 'always' },
+			NetworkMode: env.DOCKER_NETWORK,
+			PortBindings: {
+				'8765/tcp': [{ HostIp: '127.0.0.1', HostPort: `3${slot.toString().padStart(2, '0')}65` }],
+			},
+		},
+		ExposedPorts: { '8765/tcp': {} },
+		Labels: {
+			'slot': `${slot.toString().padStart(2, '0')}`,
+			'handzone': 'virtual',
+			'model': 'franka',
+		},
+	})
 
 	// close a virtual polyscope instance
 	closeVirtualRobot = async (name: string) => {
