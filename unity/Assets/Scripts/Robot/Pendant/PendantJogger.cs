@@ -96,6 +96,7 @@ public class PendantJogger : MonoBehaviour
         public int Direction; // +1 or -1
         public string Id;
         public object Owner;
+        public bool SawJogging; // robot:state has shown mode "jogging" during this hold
     }
 
     private void Start()
@@ -210,6 +211,17 @@ public class PendantJogger : MonoBehaviour
         {
             _hold = null;
             Say(blocker);
+            return;
+        }
+
+        // A stop from anyone (a teacher, another participant, the dashboard) ends the jog before its result
+        // reaches us: once the mode has been "jogging", any other mode ends the hold, so no refresh restarts it.
+        var mode = _session.RobotState.Mode;
+        if (mode == "jogging") _hold.SawJogging = true;
+        else if (_hold.SawJogging)
+        {
+            _hold = null;
+            Say($"The jog was ended (robot {mode}). Press again to jog.");
             return;
         }
 

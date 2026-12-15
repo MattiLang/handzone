@@ -1087,6 +1087,7 @@ public class PendantTablet : MonoBehaviour
     /// </summary>
     private async void StopAll()
     {
+        // End the hold and the sequence BEFORE robot:stop goes out, so no jog refresh follows the stop.
         _jogger.ReleaseAll();
         HideGhost();
         _runner.Stop("Stopped with the STOP button.", sendStop: false);
