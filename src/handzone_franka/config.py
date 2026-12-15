@@ -26,6 +26,8 @@ class RobotConfig(_Section):
     gripper: bool = True
     rehearsal: bool = Field(False, description="Simulation only: the description says rehearsal, so clients "
                                                 "can rehearse a physical session without the robot.")
+    realtime: Literal["enforce", "ignore"] = Field("enforce", description="Simulation only: 'ignore' runs "
+                                                   "without realtime scheduling (e.g. in a container).")
 
 
 class ServerConfig(_Section):
@@ -93,6 +95,8 @@ class Config(_Section):
                 raise ValueError('robot.kind = "physical" cannot use host = "sim"')
             if self.robot.rehearsal:
                 raise ValueError('robot.rehearsal is for simulated robots only')
+            if self.robot.realtime != "enforce":
+                raise ValueError('physical robots require robot.realtime = "enforce"')
         if self.robot.rehearsal:
             if self.robot.host != "sim":
                 raise ValueError('robot.rehearsal needs the embedded simulator (host = "sim")')
