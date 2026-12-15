@@ -354,6 +354,28 @@ async def test_jog_stops_when_refreshes_stop(c: Client):
 
 
 @scenario
+async def test_refreshes_after_a_stop_never_restart_the_jog(c: Client):
+    # A pendant keeps refreshing until it sees the jog's result; a client may even re-stamp the new epoch.
+    jog_id = "jog-stop"
+    msg = {"type": "jog", "id": jog_id, "mode": "joint", "velocity": [0.3, 0, 0, 0, 0, 0, 0], "ttl_ms": 200}
+    for _ in range(10):
+        await c.send(dict(msg))
+        await asyncio.sleep(0.05)
+    assert c.state["mode"] == "jogging"
+    stop_id = await c.send({"type": "stop"})
+    for _ in range(30):  # 1.5 s of late refreshes, half with the epoch from before the stop, half with the new one
+        await c.send({**msg, "epoch": c.epoch})
+        await asyncio.sleep(0.05)
+    assert (await c.final(stop_id, timeout=5))["status"] == "succeeded"
+    q_after = c.q()
+    await c.settle(0.5)
+    assert np.max(np.abs(c.q() - q_after)) < 0.005
+    assert c.state["mode"] == "idle"
+    finals = [r for r in c.results(jog_id) if r["status"] in FINAL]
+    assert [(r["status"], r["code"]) for r in finals] == [("aborted", "stopped")]
+
+
+@scenario
 async def test_cartesian_jog_moves_the_tcp(c: Client):
     p0 = np.array(c.state["tcp_position"])
     for _ in range(10):

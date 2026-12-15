@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -95,6 +96,8 @@ class Driver:
         self._io_pool = ThreadPoolExecutor(1, thread_name_prefix="state")
         self._grip_pool = ThreadPoolExecutor(1, thread_name_prefix="gripper")
         self._active: _Active | None = None
+        # Ids of jogs that have ended (or were rejected): their late refreshes are dropped, never restarted.
+        self._ended_jogs: deque[str] = deque(maxlen=256)
         self._gripper_command: str | None = None
         self._gripper_stopped = False
         self._snapshot: Snapshot | None = None
@@ -159,6 +162,8 @@ class Driver:
                 case Recover():
                     await self._recover(request)
         except Rejected as r:
+            if isinstance(request, Jog):
+                self._ended_jogs.append(request.id)
             await self._result(request.id, "rejected", r.code, r.message)
 
     def _check_epoch(self, epoch: int) -> None:
@@ -212,6 +217,13 @@ class Driver:
         self._mark_dispatched(request.id)
 
     async def _jog(self, request: Jog) -> None:
+        # A refresh must never move the arm again once its jog is stopping or has ended (e.g. after a stop):
+        # it is dropped without a result, the jog has (or will get) its single final result.
+        active = self._active
+        if active is not None and active.id == request.id and active.kind == "jog" and active.stopping is not None:
+            return
+        if request.id in self._ended_jogs:
+            return
         self._check_epoch(request.epoch)
         expected = 7 if request.mode == "joint" else 6
         if len(request.velocity) != expected:
@@ -304,6 +316,8 @@ class Driver:
                       final_error: float | None = None) -> None:
         active, self._active = self._active, None
         if active is not None:
+            if active.kind == "jog":
+                self._ended_jogs.append(active.id)
             await self._result(active.id, status, code, message, final_error=final_error)
 
     async def _stop_arm(self) -> None:
