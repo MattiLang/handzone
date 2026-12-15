@@ -101,6 +101,21 @@ public class NameplateUI : MonoBehaviour
     {
         if (gameObject.activeSelf == false) return;
 
+        // Under an inactive parent no coroutine can run: hide at once instead of fading.
+        if (!gameObject.activeInHierarchy)
+        {
+            if (tmp != null)
+            {
+                var hidden = tmp.color;
+                hidden.a = 0;
+                tmp.color = hidden;
+                if (lineRenderer != null) lineRenderer.endColor = hidden;
+            }
+
+            _isShowing = false;
+            return;
+        }
+
         if (visibilityCoroutine != null) StopCoroutine(visibilityCoroutine);
         visibilityCoroutine = StartCoroutine(LerpVisibility(false));
     }
