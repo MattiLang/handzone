@@ -21,6 +21,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using Schema.Socket.Index;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -234,8 +235,42 @@ public class MainMenuDocument : MonoBehaviour
         var lab = GlobalClient.Instance != null ? GlobalClient.Instance.SelectedLab : null;
         if (lab == null || lab.UsesServerVirtualSession)
             MenuController.Instance.ChangeMenu(MenuName.VirtualRobot);
+        else if (lab.UsesVirtualModel)
+            StartLabSimulator(lab);
         else
             JoinLabVirtualRobot(lab);
+    }
+
+    /// <summary>Starts this student's own simulator of the lab's robot model (about 4 s), then joins it.</summary>
+    private async void StartLabSimulator(LabDefinition lab)
+    {
+        if (_joining) return;
+        if (!TryParseVirtualModel(lab.virtualModel, out var model))
+        {
+            SetStatus($"Unknown simulator model '{lab.virtualModel}'.");
+            return;
+        }
+
+        _joining = true;
+        SetStatus("Starting your simulator...");
+        var success = await GlobalClient.Instance.RequestVirtualRobot(model);
+        _joining = false;
+
+        if (!success)
+        {
+            SetStatus(GlobalClient.Instance.LastVirtualRobotError ?? "Could not start a simulator.");
+            return;
+        }
+
+        SetStatus("Joining...");
+        StartCoroutine(Utility.LoadSceneCoroutine("Scenes/Session"));
+        MenuController.Instance.HideMenu();
+    }
+
+    private static bool TryParseVirtualModel(string model, out VirtualRobotModelEnum value)
+    {
+        value = VirtualRobotModelEnum.FrankaResearch3;
+        return model == "franka_research_3";
     }
 
     private async void JoinLabVirtualRobot(LabDefinition lab)

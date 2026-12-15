@@ -18,6 +18,7 @@ MonoBehaviour:
     moves with a ghost target before the robot executes them.
   thumbnail: {fileID: 0}
   robotModel: franka_research_3
+  virtualModel: franka_research_3
   virtualRobot: fr3
   realRobots:
   - fr3-lab

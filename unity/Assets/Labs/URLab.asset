@@ -18,6 +18,7 @@ MonoBehaviour:
     and exercises to the real robot.
   thumbnail: {fileID: 0}
   robotModel: universal_robots_ur
+  virtualModel: 
   virtualRobot: 
   realRobots:
   - robot-1

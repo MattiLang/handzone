@@ -292,6 +292,49 @@ public class GlobalClient : MonoBehaviour
         }, SessionType);
     }
 
+    /// <summary>The server's reason when the last <see cref="RequestVirtualRobot"/> failed; null after a success.</summary>
+    public string LastVirtualRobotError { get; private set; }
+
+    /// <summary>
+    /// virtual:robot: the server starts a simulator of this model for this user alone (one per request, like the UR's
+    /// 'virtual'), closed when its last participant leaves. On success <see cref="Session"/> holds its name and token.
+    /// </summary>
+    public async Task<bool> RequestVirtualRobot(VirtualRobotModelEnum model)
+    {
+        var tcs = new TaskCompletionSource<bool>();
+        Action<SocketIOResponse> ack = response =>
+        {
+            var success = response.GetValue<bool>();
+            LastVirtualRobotError = success ? null : response.GetValue<string>(1);
+            if (success) Session = response.GetValue<JoinSessionOut>(1);
+            UnityMainThreadDispatcher.Instance().Enqueue(() =>
+            {
+                if (success)
+                {
+                    OnSessionJoin?.Invoke(Session.Robot.Name);
+                    Debug.Log("Virtual robot started: " + Session.Robot.Name);
+                }
+                else
+                {
+                    OnSessionJoinFailed?.Invoke(LastVirtualRobotError);
+                    Debug.LogWarning($"Could not start a virtual {model} robot: {LastVirtualRobotError}");
+                }
+            });
+            tcs.TrySetResult(success);
+        };
+
+        // Send a plain JSON object: this socket's serializer adds "$id" to objects and writes enums as numbers.
+        var payload = Newtonsoft.Json.Linq.JObject.FromObject(new VirtualRobotIn { Model = model, Type = SessionType },
+            JsonSerializer.Create(Schema.Socket.Index.Converter.Settings));
+        await _client.EmitAsync("virtual:robot", ack, payload);
+
+        // The server waits up to 60 s for the simulator to start.
+        var finished = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(75)));
+        if (finished == tcs.Task) return tcs.Task.Result;
+        LastVirtualRobotError = "The server did not answer: the simulator did not start.";
+        return false;
+    }
+
     /// <summary>The server's reason when the last <see cref="RequestRealSession"/> failed; null after a success.</summary>
     public string LastRealSessionError { get; private set; }
 

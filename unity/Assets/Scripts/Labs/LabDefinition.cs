@@ -53,7 +53,10 @@ public class LabDefinition : ScriptableObject
     [Tooltip("The model robot:description reports for this lab's robots, e.g. franka_research_3 or universal_robots_ur.")]
     public string robotModel;
 
-    [Tooltip("Server robot used for Virtual robot, e.g. fr3. Empty: the server's own virtual session (the simulated UR container).")]
+    [Tooltip("Model of the simulator the server starts for each student under Virtual robot (virtual:robot), e.g. franka_research_3. Empty: Virtual robot uses the robot below, or the server's own virtual UR session.")]
+    public string virtualModel;
+
+    [Tooltip("Named server robot for Virtual robot when no Virtual model is set, e.g. a shared simulator. Empty: the server's own virtual session (the simulated UR container).")]
     public string virtualRobot;
 
     [Tooltip("Server robots offered under Real robot, e.g. fr3-lab. A robot is only joinable when the user has an approved booking for it.")]
@@ -69,8 +72,11 @@ public class LabDefinition : ScriptableObject
     [Tooltip("Prefab with this lab's robot, table and tools, placed in the Session scene. Empty: the robot that is part of the Session scene itself (the UR).")]
     public GameObject labPrefab;
 
+    /// <summary>True when Virtual robot starts a simulator of <see cref="virtualModel"/> per student (virtual:robot).</summary>
+    public bool UsesVirtualModel => !string.IsNullOrEmpty(virtualModel);
+
     /// <summary>True when the server's own virtual session (not a named robot) backs Virtual robot.</summary>
-    public bool UsesServerVirtualSession => string.IsNullOrEmpty(virtualRobot);
+    public bool UsesServerVirtualSession => !UsesVirtualModel && string.IsNullOrEmpty(virtualRobot);
 
     /// <summary>True when this lab's robot is part of the Session scene rather than a prefab.</summary>
     public bool UsesSceneRobot => labPrefab == null;

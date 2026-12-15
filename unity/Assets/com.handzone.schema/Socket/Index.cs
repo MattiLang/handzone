@@ -98,6 +98,53 @@ namespace Schema.Socket.Index
     /// </summary>
     public enum SessionTypeEnum { Exercises, Sandbox };
 
+    /// <summary>
+    /// virtual:robot: start a simulator of the given model for this user (one per request), like 'virtual' for the UR
+    /// </summary>
+    public partial class VirtualRobotIn
+    {
+        [JsonProperty("model")]
+        public VirtualRobotModelEnum Model { get; set; }
+
+        [JsonProperty("type")]
+        public SessionTypeEnum Type { get; set; }
+    }
+
+    /// <summary>
+    /// The robot model of a virtual robot
+    /// </summary>
+    public enum VirtualRobotModelEnum { FrankaResearch3 };
+
+    internal class VirtualRobotModelEnumConverter : JsonConverter
+    {
+        public override bool CanConvert(Type t) => t == typeof(VirtualRobotModelEnum) || t == typeof(VirtualRobotModelEnum?);
+
+        public override object ReadJson(JsonReader reader, Type t, object existingValue, JsonSerializer serializer)
+        {
+            if (reader.TokenType == JsonToken.Null) return null;
+            var value = serializer.Deserialize<string>(reader);
+            if (value == "franka_research_3") return VirtualRobotModelEnum.FrankaResearch3;
+            throw new Exception("Cannot unmarshal type VirtualRobotModelEnum");
+        }
+
+        public override void WriteJson(JsonWriter writer, object untypedValue, JsonSerializer serializer)
+        {
+            if (untypedValue == null)
+            {
+                serializer.Serialize(writer, null);
+                return;
+            }
+            if ((VirtualRobotModelEnum)untypedValue == VirtualRobotModelEnum.FrankaResearch3)
+            {
+                serializer.Serialize(writer, "franka_research_3");
+                return;
+            }
+            throw new Exception("Cannot marshal type VirtualRobotModelEnum");
+        }
+
+        public static readonly VirtualRobotModelEnumConverter Singleton = new VirtualRobotModelEnumConverter();
+    }
+
     internal static class Converter
     {
         public static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
@@ -107,6 +154,7 @@ namespace Schema.Socket.Index
             Converters =
             {
                 SessionTypeEnumConverter.Singleton,
+                VirtualRobotModelEnumConverter.Singleton,
                 new IsoDateTimeConverter { DateTimeStyles = DateTimeStyles.AssumeUniversal }
             },
         };
