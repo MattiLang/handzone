@@ -418,6 +418,20 @@ public class SessionClient : MonoBehaviour
     public Task<RobotAck> GripperRobot(RobotGripperIn command) =>
         EmitRobotCommand("robot:gripper", command);
 
+    /// <summary>
+    /// robot:jog: a velocity with a deadman time limit. Send it again with the same id (e.g. every 50 ms) while a
+    /// button is held; to end it, stop sending. There is no acknowledgement: a refusal or the jog's end arrives as
+    /// OnRobotResult with command Jog (a refusal for not being in control has an empty id).
+    /// </summary>
+    public void JogRobot(RobotJogIn jog)
+    {
+        if (_client == null || !_client.Connected) return;
+        _client.EmitAsync("robot:jog", jog);
+    }
+
+    /// <summary>robot:recover: clears a robot error. On a physical robot or a rehearsal of one, only a teacher may.</summary>
+    public Task<RobotAck> RecoverRobot() => EmitRobotCommand("robot:recover", null);
+
     /// <summary>robot:stop: a controlled stop, allowed for every participant. Not an emergency stop.</summary>
     public void StopRobot() => _client?.EmitAsync("robot:stop");
 
@@ -434,6 +448,8 @@ public class SessionClient : MonoBehaviour
             return tcs.Task;
         }
 
+        // robot:recover takes no payload: its acknowledgement callback must be the first argument.
+        var data = payload == null ? Array.Empty<object>() : new[] { payload };
         _client.EmitAsync(eventName, response =>
         {
             RobotAck ack;
@@ -449,7 +465,7 @@ public class SessionClient : MonoBehaviour
             }
 
             tcs.TrySetResult(ack);
-        }, payload);
+        }, data);
 
         // A lost acknowledgement must not block the caller forever.
         Task.Delay(TimeSpan.FromSeconds(RobotCommandTimeoutSeconds)).ContinueWith(_ =>
