@@ -90,6 +90,16 @@ export const init = () => {
 		})
 	})
 
+	/** Sends every client the virtual robot sessions and the capacity for new ones */
+	const broadcastSessions = () => {
+		const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
+			...publicRobotInfo(n.robot.info),
+			type: n.robot.virtual ?? 'sandbox',
+			users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
+		}))
+		server.emit('sessions', { capacity: docker.getCapacity(), sessions })
+	}
+
 	// forward read and write events
 	robots.on('join', (robot) => {
 		// create the namespace if it doesn't exist
@@ -98,25 +108,17 @@ export const init = () => {
 				onVirtualSessionEmpty: () => {
 					// a virtual FR3's driver client reconnects by itself: close it before its container goes
 					robots.closeVirtualDriver(robot.info.name)
+					// the capacity is given back only once the container is gone: tell everyone then
 					docker.closeVirtualRobot(robot.info.name)
+						.then(broadcastSessions)
+						.catch(e => logger.error('Could not close the virtual robot', { error: e, robot: robot.info.name }))
 				},
 			})
 			namespaces.set(robot.info.name, { robot, nsp, dispose })
 		}
 
 		// send the new robot list if the robot is virtual
-		if (robot.virtual) {
-			// filter the namespaces for virtual robots
-			const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-				...publicRobotInfo(n.robot.info),
-				type: n.robot.virtual ?? 'sandbox',
-				users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
-			}))
-
-			// send the capacity and sessions
-			const capacity = docker.getCapacity()
-			server.emit('sessions', { capacity, sessions })
-		}
+		if (robot.virtual) broadcastSessions()
 	})
 
 	robots.on('leave', (robot) => {
@@ -132,18 +134,7 @@ export const init = () => {
 		}
 
 		// send the new robot list if the robot is virtual
-		if (robot.virtual) {
-			// filter the namespaces for virtual robots
-			const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-				...publicRobotInfo(n.robot.info),
-				type: n.robot.virtual ?? 'sandbox',
-				users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
-			}))
-
-			// send the capacity and sessions
-			const capacity = docker.getCapacity()
-			server.emit('sessions', { capacity, sessions })
-		}
+		if (robot.virtual) broadcastSessions()
 	})
 
 	// handle connection events
