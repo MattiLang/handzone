@@ -84,6 +84,8 @@ const configSchema = z.object({
 	DOCKER: z.object({
 		OPTIONS: z.any(),
 		MAX_VIRTUAL: z.number().default(3),
+		/** Image of the simulated FR3 driver (drivers/franka/Dockerfile) for virtual FR3 sessions */
+		FRANKA_IMAGE: z.string().default('handzone-franka-sim:latest'),
 	}),
 
 	/** OAuth options */

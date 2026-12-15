@@ -38,6 +38,8 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 	/** The TCP Sockets for sending messages through the TCP Server */
 	connections: Map<string, RobotConnection>
 	vnc: VNCProxy
+	/** Driver clients of virtual FR3s; they reconnect by themselves until closed */
+	virtualDrivers: Map<string, ProtocolDriver>
 
 	constructor() {
 		// initialize the EventEmitter
@@ -45,6 +47,7 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 
 		// initialize the class variables
 		this.connections = new Map()
+		this.virtualDrivers = new Map()
 		this.vnc = new VNCProxy(this)
 
 		// sync the robots with the database
@@ -108,6 +111,22 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 			}
 		}
 
+		if (container.Config.Labels['model'] === 'franka') {
+			// the simulated FR3 driver listens on 8765 in its container; the host-mapped port is the fallback
+			const onNetwork = port === internalPort
+			const info: RobotInfo = {
+				name: container.Name.split('/')[1]!,
+				type: 'franka',
+				address,
+				port: onNetwork ? 8765 : Number(`3${slotSuffix}65`),
+				driver: onNetwork ? `ws://${address}:8765` : `ws://127.0.0.1:3${slotSuffix}65`,
+				camera: []
+			}
+			logger.info(`Virtual FR3 connection info: ${info.name} at ${info.driver}`)
+			this.virtualDrivers.set(info.name, this._createDriverConnection(info, virtual))
+			return info
+		}
+
 		const info: RobotInfo = {
 			name: container.Name.split('/')[1]!,
 			type: 'ur',
@@ -120,6 +139,14 @@ export class RobotManager extends (EventEmitter as new () => ManagerEmitter) {
 		logger.info(`Virtual robot connection info: ${info.name} at ${address}:${port}`)
 		this._tryCreateRobotConnection(info, virtual)
 		return info
+	}
+
+	/** Stops reconnecting to a virtual FR3's driver (before its container is removed); the robot then leaves */
+	closeVirtualDriver(name: string) {
+		const driver = this.virtualDrivers.get(name)
+		if (!driver) return
+		this.virtualDrivers.delete(name)
+		driver.close()
 	}
 
 	// private methods
