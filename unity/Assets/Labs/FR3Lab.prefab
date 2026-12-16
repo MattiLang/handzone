@@ -9,6 +9,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 2463718630630930175}
+  - component: {fileID: 7712450938124467301}
   m_Layer: 0
   m_Name: FR3Lab
   m_TagString: Untagged
@@ -34,6 +35,27 @@ Transform:
   - {fileID: 4719362058113940211}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &7712450938124467301
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3472382236058273604}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bb9148088653428fa96b7b5fb89880cb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  x3Connector: {x: -0.03, y: -0.1, z: 0.05}
+  x4Connector: {x: -0.08, y: -0.1, z: 0.05}
+  eStopHome: {x: 0.1, y: -0.3, z: 0}
+  enablingHome: {x: -0.04, y: -0.3, z: 0}
+  offset: {x: 0, y: 0, z: 0}
+  cableLength: 3
+  warnDistance: 2.8
+  enablingInput: 0
+  enablingHandleLength: 0.25
 --- !u!1 &8117383229275427524
 GameObject:
   m_ObjectHideFlags: 0
