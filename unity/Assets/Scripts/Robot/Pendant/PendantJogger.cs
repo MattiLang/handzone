@@ -47,8 +47,15 @@ public class PendantJogger : MonoBehaviour
     /// <summary>Step angles for joints and Cartesian rotations [°].</summary>
     public static readonly double[] AngleSteps = { 1, 5 };
 
-    public const float RefreshInterval = 0.05f; // s
-    public const int TtlMs = 200;
+    [Tooltip("Deadman time of a velocity jog [ms]: the driver ends the jog this long after the last refresh, so it " +
+             "also sets how far the arm coasts after release. The server accepts 20-2000, the driver caps at 500.")]
+    [Range(60, 500)] public int jogTtlMs = 120;
+
+    /// <summary>The deadman time sent with each jog [ms].</summary>
+    public int TtlMs => jogTtlMs;
+
+    /// <summary>Refresh period [s]: 40 ms, and at most a third of the TTL, so one late frame does not end a jog.</summary>
+    public float RefreshInterval => Mathf.Min(0.04f, jogTtlMs / 3000f);
 
     [Tooltip("Cartesian jog speed at the slider's maximum [m/s]. The driver caps it again (0.05 m/s on the real FR3).")]
     public double maxLinearSpeed = 0.10;
@@ -108,6 +115,8 @@ public class PendantJogger : MonoBehaviour
         public bool SawJogging; // robot:state has shown mode "jogging" during this hold
         public Frame Frame; // for the log: the frame when the hold began
         public float Started; // Time.unscaledTime
+        public float LastSent; // Time.unscaledTime of the last refresh sent
+        public float MaxGap; // longest time between two refreshes [s]
     }
 
     private void Start()
@@ -292,7 +301,10 @@ public class PendantJogger : MonoBehaviour
             return;
         }
 
-        _nextRefresh = Time.unscaledTime + RefreshInterval;
+        var now = Time.unscaledTime;
+        if (_hold.LastSent > 0) _hold.MaxGap = Mathf.Max(_hold.MaxGap, now - _hold.LastSent);
+        _hold.LastSent = now;
+        _nextRefresh = now + RefreshInterval;
         _session.JogRobot(new RobotJogIn { Id = _hold.Id, Mode = _hold.Mode, Velocity = velocity, TtlMs = TtlMs });
     }
 
@@ -444,6 +456,13 @@ public class PendantJogger : MonoBehaviour
             // Refusals without an id come for every refresh: log only the first, as the hold ends here.
             if (result.Id != "" || _hold != null)
                 PendantLog.Log($"jog result {PendantLog.Result(result)}; {PendantLog.Pose(_session)}");
+            // Expired although the pendant still refreshes: the refreshes came too late for the TTL.
+            if (_hold != null && result.Id == _hold.Id && result.Code == "expired")
+            {
+                var sinceLast = (Time.unscaledTime - _hold.LastSent) * 1000f;
+                PendantLog.Log($"jog {_hold.Id} expired while held (refresh gap {_hold.MaxGap * 1000f:0} ms max, " +
+                               $"{sinceLast:0} ms since the last refresh; ttl {TtlMs} ms)");
+            }
             if (_hold != null && (result.Id == "" || result.Id == _hold.Id)) EndHold($"driver result {result.Status} {result.Code}");
             if (result.Status != RobotResultStatusEnum.Succeeded) Say(Describe(result));
             return;
