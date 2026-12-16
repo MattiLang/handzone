@@ -25,8 +25,9 @@ using UnityEngine;
 
 /// <summary>
 /// Puts the FR3's virtual emergency stop and enabling device in the lab (on the lab prefab's root): the cable
-/// connectors X3 (emergency stop) and X4 (enabling device) on the robot base, both devices in a holder on the
-/// table on the robot's right side, their cables, and the pendant's <see cref="PendantSafety"/>.
+/// connectors X3 (emergency stop) and X4 (enabling device) on the robot base, a side table on the robot's right
+/// side outside the arm's reach with both devices on it (also where they return to), their cables, and the
+/// pendant's <see cref="PendantSafety"/>.
 /// TRAINING PROPS, never safety functions. Positions are in the robot base frame (fr3_link0: x forward, y left,
 /// z up, m), so everything follows the robot; the robot's right is -y. The FR3 lab prefab is used for every robot
 /// of the lab (per-student simulator, rehearsal and real), so the props are there for all of them.
@@ -40,13 +41,29 @@ public class FR3SafetyDevices : MonoBehaviour
     [Tooltip("X4, the enabling device's connector, a few cm from X3.")]
     public Vector3 x4Connector = new(-0.08f, -0.10f, 0.05f);
 
-    [Header("Holder on the table (robot frame, m)")]
-    public Vector3 eStopHome = new(0.10f, -0.30f, 0f);
-    public Vector3 enablingHome = new(-0.04f, -0.30f, 0f);
+    [Tooltip("Shifts both connectors (robot frame, m), e.g. once their real place on the base is measured.")]
+    public Vector3 connectorOffset = Vector3.zero;
 
-    [Tooltip("Shifts connectors and holder together, e.g. if the right side turns out to be on the other axis " +
-             "(robot frame, m).")]
-    public Vector3 offset = Vector3.zero;
+    [Header("Side table, outside the arm's reach (robot frame, m)")]
+    [Tooltip("Distance of the side table's near edge from the base, on the robot's right (-y). The FR3 reaches " +
+             "about 0.85 m: students should not reach into the workspace to pick up the devices.")]
+    public float sideTableDistance = 1.2f;
+
+    [Tooltip("Side table size: along robot x (width), along robot y (depth).")]
+    public Vector2 sideTableSize = new(0.6f, 0.4f);
+
+    [Tooltip("Top above the floor; 0 or less: the same height as the lab table.")]
+    public float sideTableHeight;
+
+    [Tooltip("Moves the side table and the devices on it (robot frame, m), e.g. to match the lab.")]
+    public Vector3 sideTableOffset = Vector3.zero;
+
+    [Tooltip("E-stop on the side table: offset from its centre (robot x, y).")]
+    public Vector2 eStopOnTable = new(-0.15f, 0.05f);
+
+    [Tooltip("Enabling device on the side table: offset from its centre (robot x, y). It lies flat, its handle " +
+             "pointing towards the front of the robot (+x), where students stand.")]
+    public Vector2 enablingOnTable = new(0.12f, 0.05f);
 
     [Header("Devices")]
     public float cableLength = 3f;
@@ -76,23 +93,28 @@ public class FR3SafetyDevices : MonoBehaviour
 
         var table = GetComponentInChildren<LabTable>(true);
         var surfaces = new LabSurfaces(robotBase, table);
-        var tableZ = table != null ? table.topZ : -0.01f;
 
-        var x3 = Anchor(robotBase, "X3 (emergency stop)", x3Connector + offset);
-        var x4 = Anchor(robotBase, "X4 (enabling device)", x4Connector + offset);
+        var x3 = Anchor(robotBase, "X3 (emergency stop)", x3Connector + connectorOffset);
+        var x4 = Anchor(robotBase, "X4 (enabling device)", x4Connector + connectorOffset);
 
-        var stopHome = eStopHome + offset;
-        var enableHome = enablingHome + offset;
-        Holder(robotBase, "E-stop holder", stopHome, tableZ, new Vector2(0.10f, 0.10f));
-        Holder(robotBase, "Enabling device holder", enableHome, tableZ, new Vector2(0.10f, enablingHandleLength + 0.05f));
+        // The side table: its top is where the devices start, return to and (also) land when dropped.
+        var height = sideTableHeight > 0 ? sideTableHeight : table != null ? table.heightAboveFloor : 0.755f;
+        var topZ = surfaces.FloorZ + height + sideTableOffset.z;
+        var centre = new Vector2(sideTableOffset.x, -(sideTableDistance + sideTableSize.y / 2) + sideTableOffset.y);
+        SideTable(robotBase, centre, sideTableSize, topZ, surfaces.FloorZ);
+        surfaces.AddTop(centre.x - sideTableSize.x / 2, centre.x + sideTableSize.x / 2,
+            centre.y - sideTableSize.y / 2, centre.y + sideTableSize.y / 2, topZ);
 
-        EmergencyStop = Create<EmergencyStopDevice>("Emergency stop (virtual)", robotBase, stopHome, tableZ, 0.0375f,
+        // The e-stop stands upright, mushroom up.
+        var stopHome = centre + eStopOnTable;
+        EmergencyStop = Create<EmergencyStopDevice>("Emergency stop (virtual)", robotBase, stopHome, topZ, 0.0375f,
             Quaternion.identity, x3, surfaces, d => d.Connect(safety));
 
-        // The enabling device lies on its side: handle (local y) along robot x (Unity z), width (local x) up,
-        // paddle (local z) facing away from the robot (robot -y, Unity +x).
-        EnablingDevice = Create<EnablingDevice>("Enabling device (virtual)", robotBase, enableHome, tableZ, 0.0225f,
-            Quaternion.LookRotation(Vector3.right, Vector3.forward), x4, surfaces, d =>
+        // The enabling device lies flat, paddle (local z) up, handle (local y) along robot x with its grip end and
+        // cable (local -y) towards the front of the robot (Unity +z), where students stand.
+        var enableHome = centre + enablingOnTable;
+        EnablingDevice = Create<EnablingDevice>("Enabling device (virtual)", robotBase, enableHome, topZ, 0.025f,
+            Quaternion.LookRotation(Vector3.up, Vector3.back), x4, surfaces, d =>
             {
                 d.switchInput = enablingInput;
                 d.handleLength = enablingHandleLength;
@@ -100,7 +122,7 @@ public class FR3SafetyDevices : MonoBehaviour
             });
     }
 
-    private T Create<T>(string name, Transform robotBase, Vector3 home, float tableZ, float height,
+    private T Create<T>(string name, Transform robotBase, Vector2 home, float tableZ, float height,
         Quaternion localRotation, Transform anchor, LabSurfaces surfaces, System.Action<T> configure)
         where T : TetheredDevice
     {
@@ -129,12 +151,28 @@ public class FR3SafetyDevices : MonoBehaviour
         return anchor;
     }
 
-    private static void Holder(Transform robotBase, string name, Vector3 home, float tableZ, Vector2 size)
+    /// <summary>
+    /// A plain side table (visual only, no colliders: dropped devices land on it through <see cref="LabSurfaces"/>).
+    /// Centre and size in robot x, y; heights in robot z.
+    /// </summary>
+    private static void SideTable(Transform robotBase, Vector2 centre, Vector2 size, float topZ, float floorZ)
     {
-        // A flat tray on the table (visual only), the long side along robot x.
-        DeviceParts.Part(PrimitiveType.Cube, robotBase, name,
-            RobotFrame.ToUnity(home.x, home.y, tableZ + 0.002f), new Vector3(size.x, 0.004f, size.y),
-            new Color(0.12f, 0.12f, 0.13f));
+        var root = new GameObject("Side table (safety devices)").transform;
+        root.SetParent(robotBase, false);
+        const float thickness = 0.025f, leg = 0.035f;
+        var top = new Color(0.30f, 0.30f, 0.32f);
+        var frame = new Color(0.65f, 0.65f, 0.68f);
+        // Robot x, y, z extents are Unity z, x, y.
+        DeviceParts.Part(PrimitiveType.Cube, root, "Top", RobotFrame.ToUnity(centre.x, centre.y, topZ - thickness / 2),
+            new Vector3(size.y, thickness, size.x), top);
+        var legLength = topZ - thickness - floorZ;
+        if (legLength <= 0) return;
+        foreach (var sx in new[] { -1, 1 })
+        foreach (var sy in new[] { -1, 1 })
+            DeviceParts.Part(PrimitiveType.Cube, root, "Leg",
+                RobotFrame.ToUnity(centre.x + sx * (size.x - leg) / 2, centre.y + sy * (size.y - leg) / 2,
+                    floorZ + legLength / 2),
+                new Vector3(leg, legLength, leg), frame);
     }
 
     private static Transform FindDeep(Transform root, string name)

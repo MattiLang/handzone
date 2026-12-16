@@ -255,34 +255,41 @@ public abstract class TetheredDevice : MonoBehaviour
 }
 
 /// <summary>
-/// The surfaces a dropped device lands on: the lab table's top and the floor, from the table's measurements in the
-/// robot base frame (<see cref="LabTable"/>). Without a table the floor is assumed 0.765 m below the robot base.
+/// The surfaces a dropped device lands on: table tops (the lab table from its measurements, <see cref="LabTable"/>,
+/// and any added with <see cref="AddTop"/>) and the floor, all in the robot base frame. Without a lab table the
+/// floor is assumed 0.765 m below the robot base.
 /// </summary>
 public class LabSurfaces
 {
     private readonly Transform _base;
-    private readonly LabTable _table;
+    private readonly System.Collections.Generic.List<(float xMin, float xMax, float yMin, float yMax, float z)> _tops = new();
     private const float DefaultFloorZ = -0.765f;
 
     public LabSurfaces(Transform robotBase, LabTable table)
     {
         _base = robotBase;
-        _table = table;
+        FloorZ = table != null ? table.topZ - table.heightAboveFloor : DefaultFloorZ;
+        if (table != null) AddTop(table.xMin, table.xMax, table.yMin, table.yMax, table.topZ);
     }
 
-    private float FloorZ => _table != null ? _table.topZ - _table.heightAboveFloor : DefaultFloorZ;
+    /// <summary>Floor height in the robot base frame [m].</summary>
+    public float FloorZ { get; }
+
+    /// <summary>Adds a horizontal table top (robot base frame, m).</summary>
+    public void AddTop(float xMin, float xMax, float yMin, float yMax, float z) => _tops.Add((xMin, xMax, yMin, yMax, z));
 
     /// <summary>World height of the floor.</summary>
     public float FloorHeight => _base.TransformPoint(RobotFrame.ToUnity(0, 0, FloorZ)).y;
 
-    /// <summary>World height of the surface under a world point: the table top when above it, else the floor.</summary>
+    /// <summary>World height of the surface under a world point: the highest table top below it, else the floor.</summary>
     public float SurfaceHeight(Vector3 world)
     {
         var p = RobotFrame.PositionToRobot(_base.InverseTransformPoint(world));
         var z = FloorZ;
-        if (_table != null && p[0] >= _table.xMin && p[0] <= _table.xMax && p[1] >= _table.yMin &&
-            p[1] <= _table.yMax && p[2] >= _table.topZ - 0.02f)
-            z = _table.topZ;
+        foreach (var top in _tops)
+            if (p[0] >= top.xMin && p[0] <= top.xMax && p[1] >= top.yMin && p[1] <= top.yMax &&
+                p[2] >= top.z - 0.02f && top.z > z)
+                z = top.z;
         return _base.TransformPoint(RobotFrame.ToUnity(p[0], p[1], z)).y;
     }
 }

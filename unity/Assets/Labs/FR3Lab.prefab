@@ -49,9 +49,13 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   x3Connector: {x: -0.03, y: -0.1, z: 0.05}
   x4Connector: {x: -0.08, y: -0.1, z: 0.05}
-  eStopHome: {x: 0.1, y: -0.3, z: 0}
-  enablingHome: {x: -0.04, y: -0.3, z: 0}
-  offset: {x: 0, y: 0, z: 0}
+  connectorOffset: {x: 0, y: 0, z: 0}
+  sideTableDistance: 1.2
+  sideTableSize: {x: 0.6, y: 0.4}
+  sideTableHeight: 0
+  sideTableOffset: {x: 0, y: 0, z: 0}
+  eStopOnTable: {x: -0.15, y: 0.05}
+  enablingOnTable: {x: 0.12, y: 0.05}
   cableLength: 3
   warnDistance: 2.8
   enablingInput: 0
