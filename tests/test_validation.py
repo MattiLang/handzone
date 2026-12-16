@@ -148,6 +148,52 @@ def test_cartesian_jog_towards_the_table_is_rejected_near_it(v, recorded_poses):
     v.limit_cartesian_jog(q, np.array([0, 0, 0.25, 0, 0, 0]), 0.2)  # moving up is fine
 
 
+def _tilted_near_table(v, recorded_poses, tilt_deg: float) -> np.ndarray:
+    """Joint goal with the TCP 40 mm above base z 0 and the hand rolled about the tool x axis."""
+    q = np.radians(recorded_poses["grasp-cube"]["joint_deg"])
+    pose = fr3.forward_frames(q, v.tcp)[-1].copy()
+    pose[2, 3] = 0.04
+    t = np.radians(tilt_deg)
+    pose[:3, :3] = pose[:3, :3] @ np.array([[1, 0, 0], [0, np.cos(t), -np.sin(t)], [0, np.sin(t), np.cos(t)]])
+    return v.solve_pose(pose, q, None)
+
+
+def test_tilted_open_gripper_near_the_table_is_rejected(v, recorded_poses):
+    # 16 Dec: the fingertips reached the table while the TCP was above its clearance.
+    v.plan_joints(READY, [_tilted_near_table(v, recorded_poses, 0)], "joints")
+    with pytest.raises(Rejected) as e:
+        v.plan_joints(READY, [_tilted_near_table(v, recorded_poses, 50)], "joints")
+    assert e.value.code == "workspace" and ("fingertips" in e.value.message or "housing" in e.value.message)
+
+
+def test_gripper_check_can_be_switched_off(sim_config, recorded_poses):
+    no_hand = sim_config.model_copy(update={
+        "end_effector": sim_config.end_effector.model_copy(update={"franka_hand": False})})
+    v = Validator(no_hand)
+    v.plan_joints(READY, [_tilted_near_table(v, recorded_poses, 50)], "joints")
+
+
+def test_fingertips_are_checked_below_the_tcp(v, recorded_poses):
+    # Hand pointing down: the fingertips end about 11.6 mm (with margin) below the TCP.
+    q = np.radians(recorded_poses["Place"]["joint_deg"])
+    frames = fr3.forward_frames(q, v.tcp)
+    fingertips = v._hand_margins(frames[fr3.DOF])[1] + v._hand_floor
+    assert 0.010 < frames[-1][2, 3] - fingertips < 0.013
+
+
+def test_joint_jog_is_checked_along_its_predicted_path(v, monkeypatch):
+    calls = []
+
+    def violation_halfway(q, reference):
+        calls.append(q)
+        return "fingertips above table violated by 1 mm" if len(calls) == 2 else None
+
+    monkeypatch.setattr(v, "_workspace_violation", violation_halfway)
+    with pytest.raises(Rejected) as e:
+        v.limit_joint_jog(READY, np.array([0.1, 0, 0, 0, 0, 0, 0]), 0.2)
+    assert e.value.code == "workspace" and "fingertips" in e.value.message
+
+
 def test_runtime_monitor_flags_only_worsening_violations(v):
     outside = READY.copy()
     outside[3] = v.q_min[3] - 0.01

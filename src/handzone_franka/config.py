@@ -55,6 +55,9 @@ class WorkspaceConfig(_Section):
     tcp_clearance: float = 0.005
     flange_clearance: float = 0.05
     link_clearance: float = 0.10
+    hand_clearance: float = Field(0.01, ge=0, description=(
+        "Clearance [m] above the table for every point of the Franka Hand model (housing and fingertips, "
+        "fingers taken fully open), in addition to the TCP, flange and link points."))
     box_min: tuple[float, float, float] = (-0.3, -0.85, 0.0)
     box_max: tuple[float, float, float] = (0.9, 0.85, 1.2)
 
@@ -69,6 +72,8 @@ class EndEffectorConfig(_Section):
 
     translation: tuple[float, float, float] = (0.0, 0.0, 0.1034)
     rotation_z_deg: float = -45.0
+    franka_hand: bool = Field(True, description="A Franka Hand is mounted: check its housing and fingertips "
+                                                "against the table.")
 
     def matrix(self) -> np.ndarray:
         theta = np.radians(self.rotation_z_deg)
