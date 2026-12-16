@@ -191,11 +191,11 @@ export const handleRobotEvents = (socket: RobotSocket, robot: RobotConnection, c
 	// stopping is allowed for everyone, also while the robot is paused
 	// (motion:emergency_stop is the stop button of the virtual teach pendant)
 	socket.on('motion:emergency_stop', () => {
-		control.stop('stop requested', { user: socket.data.user.id })
+		control.stop(`stop requested (motion:emergency_stop from ${socket.data.user.id})`, { user: socket.data.user.id })
 			.catch((e: Error) => logger.error('Could not stop the robot', { error: e.message }))
 	})
 	socket.on('robot:stop', (callback) => {
-		control.stop('stop requested', { user: socket.data.user.id })
+		control.stop(`stop requested (robot:stop from ${socket.data.user.id})`, { user: socket.data.user.id })
 			.then(() => typeof callback === 'function' && callback(true, null))
 			.catch((e: Error) => typeof callback === 'function' && callback(false, e.message))
 	})
