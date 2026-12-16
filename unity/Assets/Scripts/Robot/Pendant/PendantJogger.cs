@@ -88,6 +88,7 @@ public class PendantJogger : MonoBehaviour
 
     private SessionClient _session;
     private PendantSequenceRunner _runner;
+    private PendantSafety _safety;
     private Hold _hold;
     private float _nextRefresh;
     private int _jogCounter;
@@ -137,11 +138,24 @@ public class PendantJogger : MonoBehaviour
         if (paused) _hold = null;
     }
 
-    /// <summary>Why jogging or stepping is not possible now, or null.</summary>
-    public string Blocker()
+    /// <summary>Whether a step (one robot:move from step mode) is on its way or running.</summary>
+    public bool StepActive => _activeStepId != null;
+
+    /// <summary>
+    /// Why jogging or stepping is not possible now, or null. With <paramref name="motion"/> false (e.g. a preview,
+    /// which moves nothing) the emergency stop and enabling device are not asked.
+    /// </summary>
+    public string Blocker(bool motion = true)
     {
         if (_session == null) return "Not in a session.";
         if (StopLatched) return LatchedReason;
+        if (motion)
+        {
+            _safety ??= GetComponent<PendantSafety>();
+            var device = _safety != null ? _safety.MotionBlocker() : null;
+            if (device != null) return device;
+        }
+
         var blocker = GhostParts.ExecuteBlocker(_session);
         if (blocker != null) return blocker;
 
@@ -150,7 +164,7 @@ public class PendantJogger : MonoBehaviour
         if (mode is not ("idle" or "jogging" or "moving"))
             return mode switch
             {
-                "user_stopped" => "Robot stop device is pressed: release it first.",
+                "user_stopped" => "Stopped by operator: a stop device is pressed. Release it first.",
                 "guiding" => "Robot is being hand-guided.",
                 "disconnected" => "The robot is disconnected.",
                 _ => $"The robot cannot be jogged now (mode {mode})."

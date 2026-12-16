@@ -156,6 +156,11 @@ public class PendantSequenceRunner : MonoBehaviour
         var blocker = GhostParts.ExecuteBlocker(_session);
         if (blocker != null) return blocker;
 
+        // Every step starts only with the enabling device in its middle position (and no e-stop pressed).
+        var safety = GetComponent<PendantSafety>();
+        blocker = safety != null ? safety.MotionBlocker() : null;
+        if (blocker != null) return blocker;
+
         if (step.kind == PendantStepKind.Wait)
         {
             var until = Time.unscaledTime + (float)Math.Max(0, step.seconds);

@@ -72,6 +72,12 @@ public class LabDefinition : ScriptableObject
     [Tooltip("Prefab with this lab's robot, table and tools, placed in the Session scene. Empty: the robot that is part of the Session scene itself (the UR).")]
     public GameObject labPrefab;
 
+    [Header("Safety props (training only, never safety functions)")]
+    [Tooltip("Pendant motion needs the virtual enabling device in its middle position, in labs that have one " +
+             "(FR3SafetyDevices). Off by default: the FR3 needs its enabling device only in Desk's Test & Jog, " +
+             "not in the Execution mode HANDZONe uses. The virtual emergency stop works either way.")]
+    public bool requireEnablingDevice;
+
     /// <summary>True when Virtual robot starts a simulator of <see cref="virtualModel"/> per student (virtual:robot).</summary>
     public bool UsesVirtualModel => !string.IsNullOrEmpty(virtualModel);
 

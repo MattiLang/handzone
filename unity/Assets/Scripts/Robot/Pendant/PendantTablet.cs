@@ -81,7 +81,8 @@ public class PendantTablet : MonoBehaviour
     // frame and status bar
     private Image _border;
     private Image _kindBadge;
-    private TMP_Text _kindLabel, _modeLabel, _controlLabel, _messageLabel;
+    private TMP_Text _kindLabel, _modeLabel, _controlLabel, _messageLabel, _deviceLabel;
+    private PendantSafety _safety;
     private Button _takeControlButton, _recoverButton, _unlockButton;
     private string _stopResult; // the answer to the last STOP, shown while the latch is set
 
@@ -302,7 +303,7 @@ public class PendantTablet : MonoBehaviour
         _unlockButton.gameObject.SetActive(false);
 
         // STOP is never disabled: the server accepts robot:stop from everyone, also without control or in an error.
-        var stop = PendantUi.Button(bar, "STOP", 120, StopAll, PendantUi.Danger, 28);
+        var stop = PendantUi.Button(bar, "STOP", 120, () => StopAll(), PendantUi.Danger, 28);
         stop.GetComponentInChildren<TMP_Text>().fontStyle = FontStyles.Bold;
     }
 
@@ -311,6 +312,10 @@ public class PendantTablet : MonoBehaviour
         var row = PendantUi.Row(parent, "Tabs", 44, 6);
         foreach (Tab tab in Enum.GetValues(typeof(Tab)))
             _tabButtons[tab] = PendantUi.Button(row, tab.ToString(), -1, () => ShowTab(tab));
+        // The emergency stop and enabling device (training props), when the lab has them.
+        _deviceLabel = PendantUi.Label(row, "", 18, 250, TextAlignmentOptions.MidlineRight, PendantUi.Muted);
+        _deviceLabel.textWrappingMode = TextWrappingModes.NoWrap;
+        _deviceLabel.gameObject.SetActive(false);
     }
 
     private static GameObject Page(Transform body, string name)
@@ -626,7 +631,24 @@ public class PendantTablet : MonoBehaviour
         var physical = GhostParts.IsPhysical(description);
         _recoverButton.gameObject.SetActive(error && !physical);
         _unlockButton.gameObject.SetActive(_jogger.StopLatched);
-        if (_jogger.StopLatched)
+        _safety ??= GetComponent<PendantSafety>();
+        var deviceHeld = _safety != null && (_safety.EStopPressed || _safety.StoppedByOperator);
+        _unlockButton.interactable = !deviceHeld;
+        _deviceLabel.gameObject.SetActive(_safety != null);
+        if (_safety != null)
+        {
+            _deviceLabel.text = _safety.StatusText(out var deviceColour);
+            _deviceLabel.color = deviceColour;
+        }
+
+        if (_jogger.StopLatched && deviceHeld)
+        {
+            _messageLabel.text = _safety.EStopPressed
+                ? "EMERGENCY STOP pressed: twist the mushroom to release it, then Unlock."
+                : "Stopped by operator: release the stop device, then Unlock.";
+            _messageLabel.color = PendantUi.Danger;
+        }
+        else if (_jogger.StopLatched)
         {
             // Stays until Unlock: the student must decide to move the robot again.
             _messageLabel.text = $"{_stopResult ?? "STOPPED."} Press Unlock to move again.";
@@ -796,7 +818,8 @@ public class PendantTablet : MonoBehaviour
     {
         var state = _session.RobotState;
         if (state?.Q == null) return;
-        var blocker = _jogger.Blocker();
+        // A preview moves nothing, so it needs no enabling device; Confirm does.
+        var blocker = _jogger.Blocker(motion: false);
         if (blocker != null)
         {
             _jogger.Say(blocker);
@@ -1095,7 +1118,7 @@ public class PendantTablet : MonoBehaviour
     /// STOP: a controlled stop of arm and gripper (robot:stop; the driver brakes to rest and ends every command).
     /// It is not the robot's emergency stop device. The answer says whether the driver confirmed it.
     /// </summary>
-    private async void StopAll()
+    public async void StopAll(string why = "Stopped with the STOP button.")
     {
         // Latch, and end the hold and the sequence, BEFORE robot:stop goes out, so no jog refresh follows the stop
         // and nothing moves again until the student presses Unlock.
@@ -1103,7 +1126,7 @@ public class PendantTablet : MonoBehaviour
         _stopResult = "STOPPING...";
         _jogger.ReleaseAll();
         HideGhost();
-        _runner.Stop("Stopped with the STOP button.", sendStop: false);
+        _runner.Stop(why, sendStop: false);
         _jogger.Say("Stopping...");
         var ack = await _session.StopRobotConfirmed();
         if (this == null) return;
@@ -1113,9 +1136,49 @@ public class PendantTablet : MonoBehaviour
         _jogger.Say(message);
     }
 
+    /// <summary>
+    /// The enabling device left its middle position (released, squeezed hard, dropped or pulled away by its cable):
+    /// stop what this pendant has moving, without the STOP latch (no Unlock needed, like the real device).
+    /// A velocity jog only loses its hold, so the driver's 200 ms deadman brings the arm to rest, as when the jog
+    /// button is released. A step, Go, sequence or other move ("moving") gets robot:stop.
+    /// Nothing moving: nothing is sent; new commands are refused by <see cref="PendantJogger.Blocker"/>.
+    /// </summary>
+    public async void StopMotion(string why)
+    {
+        if (_session == null || _jogger == null || _runner == null) return;
+        var sequence = _runner.State != PendantSequenceRunner.RunState.Idle;
+        var commanded = sequence || _moving || _jogger.StepActive || _session.RobotState?.Mode == "moving";
+        if (!commanded && !_jogger.Holding) return;
+
+        _jogger.ReleaseAll();
+        HideGhost();
+        if (sequence) _runner.Stop(why, sendStop: false);
+        if (!commanded)
+        {
+            _jogger.Say(why);
+            return;
+        }
+
+        _jogger.Say($"{why} Stopping...");
+        var ack = await _session.StopRobotConfirmed();
+        if (this == null) return;
+        _jogger.Say(ack.Ok ? $"{why} Robot stopped." : $"{why} STOP failed: {ack.Error}");
+    }
+
+    public void Say(string message) => _jogger.Say(message);
+
     /// <summary>Releases the STOP latch: the student chooses to move the robot again.</summary>
     private void Unlock()
     {
+        _safety ??= GetComponent<PendantSafety>();
+        if (_safety != null && (_safety.EStopPressed || _safety.StoppedByOperator))
+        {
+            _jogger.Say(_safety.EStopPressed
+                ? "Release the emergency stop first: grab the mushroom and twist it."
+                : "Release the stop device first.");
+            return;
+        }
+
         _jogger.StopLatched = false;
         _stopResult = null;
         _jogger.Say("Unlocked: the robot can be moved again.");
