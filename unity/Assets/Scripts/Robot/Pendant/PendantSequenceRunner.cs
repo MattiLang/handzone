@@ -114,7 +114,8 @@ public class PendantSequenceRunner : MonoBehaviour
         var wasRunning = State != RunState.Idle;
         _runToken++;
         State = RunState.Idle;
-        if (sendStop) _session?.StopRobot();
+        PendantLog.Log($"sequence stop ({(wasRunning ? "was running" : "not running")}): {why}");
+        if (sendStop) _session?.StopRobot($"sequence Stop: {why}");
         Set(wasRunning ? why : "Stopped.");
     }
 
@@ -173,6 +174,8 @@ public class PendantSequenceRunner : MonoBehaviour
             return null;
         }
 
+        PendantLog.Log($"sequence step {Current + 1} sent: {step.kind} {step.pose}, speed {_speed():0.00}; " +
+                       PendantLog.Pose(_session));
         SessionClient.RobotAck ack;
         switch (step.kind)
         {
@@ -197,17 +200,41 @@ public class PendantSequenceRunner : MonoBehaviour
                 return $"unknown step {step.kind}.";
         }
 
-        if (!ack.Ok) return ack.Error;
+        if (!ack.Ok)
+        {
+            PendantLog.Log($"sequence step {Current + 1} not accepted: {ack.Error}");
+            return ack.Error;
+        }
+
         if (ack.Result == null) return "no result from the robot.";
-        if (ack.Result.Status != RobotResultStatusEnum.Accepted) return Final(ack.Result);
+        if (ack.Result.Status != RobotResultStatusEnum.Accepted)
+        {
+            PendantLog.Log($"sequence step {Current + 1} result {PendantLog.Result(ack.Result)}; {PendantLog.Pose(_session)}");
+            return Final(ack.Result);
+        }
 
         var id = ack.Result.Id;
         var deadline = Time.unscaledTime + stepTimeout;
         while (true)
         {
-            if (token != _runToken) return null;
-            if (_finals.TryGetValue(id, out var result)) return Final(result);
-            if (Time.unscaledTime > deadline) return $"no final result within {stepTimeout:F0} s.";
+            if (token != _runToken)
+            {
+                PendantLog.Log($"sequence step {Current + 1} ({id}) abandoned: the run was stopped");
+                return null;
+            }
+
+            if (_finals.TryGetValue(id, out var result))
+            {
+                PendantLog.Log($"sequence step {Current + 1} result {PendantLog.Result(result)}; {PendantLog.Pose(_session)}");
+                return Final(result);
+            }
+
+            if (Time.unscaledTime > deadline)
+            {
+                PendantLog.Log($"sequence step {Current + 1} ({id}): no final result within {stepTimeout:F0} s");
+                return $"no final result within {stepTimeout:F0} s.";
+            }
+
             await Task.Yield();
         }
     }

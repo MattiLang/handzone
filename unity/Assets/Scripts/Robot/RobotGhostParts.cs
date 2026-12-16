@@ -197,6 +197,14 @@ public static class GhostParts
     public const float StaleStateSeconds = 0.3f;
 
     /// <summary>
+    /// The screen-space debug panels (with their Stop buttons) are hidden as soon as the enabling device is held and
+    /// pressed, and while a pendant jog is held or the robot jogs: a mouse click in the Game view, invisible in the
+    /// headset, must not stop a jog.
+    /// </summary>
+    public static bool HideDebugPanels(SessionClient session) =>
+        EnablingDevice.PressedCount > 0 || PendantJogger.HoldingCount > 0 || session?.RobotState?.Mode == "jogging";
+
+    /// <summary>
     /// Why the robot or the connection blocks Execute right now; null when it may run. These are
     /// interface checks, not safety functions: the hand-held stop device in the lab is the primary safety.
     /// </summary>

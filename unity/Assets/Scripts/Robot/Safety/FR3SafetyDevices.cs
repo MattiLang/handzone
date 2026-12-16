@@ -25,32 +25,40 @@ using UnityEngine;
 
 /// <summary>
 /// Puts the FR3's virtual emergency stop and enabling device in the lab (on the lab prefab's root): the cable
-/// connectors X3 (emergency stop) and X4 (enabling device) on the robot base, a side table on the robot's right
-/// side outside the arm's reach with both devices on it (also where they return to), their cables, and the
-/// pendant's <see cref="PendantSafety"/>.
+/// connectors X3 (emergency stop) and X4 (enabling device) on the robot base, a side table beside the robot table
+/// (by default on the robot's left, under the pendant) with both devices on it (also where they return to), their
+/// cables routed under the tables, and the pendant's <see cref="PendantSafety"/>.
 /// TRAINING PROPS, never safety functions. Positions are in the robot base frame (fr3_link0: x forward, y left,
 /// z up, m), so everything follows the robot; the robot's right is -y. The FR3 lab prefab is used for every robot
 /// of the lab (per-student simulator, rehearsal and real), so the props are there for all of them.
 /// </summary>
 public class FR3SafetyDevices : MonoBehaviour
 {
-    [Header("Connectors on the base (robot frame, m)")]
-    [Tooltip("X3, the emergency stop's connector: right side of the base (-y), low.")]
-    public Vector3 x3Connector = new(-0.03f, -0.10f, 0.05f);
+    [Header("Sockets on the base (robot frame, m), from the base mesh and the manual's Figure 7.16")]
+    [Tooltip("X3 (emergency stop): the M12 socket's face on the base's LEFT side (+y), next to X1.")]
+    public Vector3 x3Connector = new(-0.0257f, 0.0766f, 0.0360f);
 
-    [Tooltip("X4, the enabling device's connector, a few cm from X3.")]
-    public Vector3 x4Connector = new(-0.08f, -0.10f, 0.05f);
+    [Tooltip("Direction the X3 plug sticks out of the base.")]
+    public Vector3 x3Out = new(0, 1, 0);
 
-    [Tooltip("Shifts both connectors (robot frame, m), e.g. once their real place on the base is measured.")]
+    [Tooltip("X4 (enabling device): the lower M12 socket's face on the base's RIGHT side (-y), next to X5. " +
+             "The other round socket on that side is at z 0.064.")]
+    public Vector3 x4Connector = new(-0.0255f, -0.0766f, 0.0336f);
+
+    [Tooltip("Direction the X4 plug sticks out of the base.")]
+    public Vector3 x4Out = new(0, -1, 0);
+
+    [Tooltip("Shifts both sockets (robot frame, m).")]
     public Vector3 connectorOffset = Vector3.zero;
 
-    [Header("Side table, outside the arm's reach (robot frame, m)")]
-    [Tooltip("Distance of the side table's near edge from the base, on the robot's right (-y). The FR3 reaches " +
-             "about 0.85 m: students should not reach into the workspace to pick up the devices.")]
-    public float sideTableDistance = 1.2f;
+    [Header("Side table with the pendant and the devices (robot frame, m)")]
+    [Tooltip("Centre of the side table (robot x, y). Default: beside the robot table on the robot's left (+y), " +
+             "under the pendant, with the devices on its far side, about 1.2 m from the base (the FR3 reaches " +
+             "about 0.85 m).")]
+    public Vector2 sideTableCentre = new(0.70f, 0.80f);
 
-    [Tooltip("Side table size: along robot x (width), along robot y (depth).")]
-    public Vector2 sideTableSize = new(0.6f, 0.4f);
+    [Tooltip("Side table size: along robot x, along robot y.")]
+    public Vector2 sideTableSize = new(0.6f, 0.8f);
 
     [Tooltip("Top above the floor; 0 or less: the same height as the lab table.")]
     public float sideTableHeight;
@@ -59,11 +67,11 @@ public class FR3SafetyDevices : MonoBehaviour
     public Vector3 sideTableOffset = Vector3.zero;
 
     [Tooltip("E-stop on the side table: offset from its centre (robot x, y).")]
-    public Vector2 eStopOnTable = new(-0.15f, 0.05f);
+    public Vector2 eStopOnTable = new(-0.15f, 0.27f);
 
     [Tooltip("Enabling device on the side table: offset from its centre (robot x, y). It lies flat, its handle " +
              "pointing towards the front of the robot (+x), where students stand.")]
-    public Vector2 enablingOnTable = new(0.12f, 0.05f);
+    public Vector2 enablingOnTable = new(0.10f, 0.28f);
 
     [Header("Devices")]
     public float cableLength = 3f;
@@ -94,13 +102,13 @@ public class FR3SafetyDevices : MonoBehaviour
         var table = GetComponentInChildren<LabTable>(true);
         var surfaces = new LabSurfaces(robotBase, table);
 
-        var x3 = Anchor(robotBase, "X3 (emergency stop)", x3Connector + connectorOffset);
-        var x4 = Anchor(robotBase, "X4 (enabling device)", x4Connector + connectorOffset);
+        var x3 = Plug(robotBase, "X3 plug (emergency stop)", x3Connector + connectorOffset, x3Out);
+        var x4 = Plug(robotBase, "X4 plug (enabling device)", x4Connector + connectorOffset, x4Out);
 
         // The side table: its top is where the devices start, return to and (also) land when dropped.
         var height = sideTableHeight > 0 ? sideTableHeight : table != null ? table.heightAboveFloor : 0.755f;
         var topZ = surfaces.FloorZ + height + sideTableOffset.z;
-        var centre = new Vector2(sideTableOffset.x, -(sideTableDistance + sideTableSize.y / 2) + sideTableOffset.y);
+        var centre = sideTableCentre + new Vector2(sideTableOffset.x, sideTableOffset.y);
         SideTable(robotBase, centre, sideTableSize, topZ, surfaces.FloorZ);
         surfaces.AddTop(centre.x - sideTableSize.x / 2, centre.x + sideTableSize.x / 2,
             centre.y - sideTableSize.y / 2, centre.y + sideTableSize.y / 2, topZ);
@@ -141,14 +149,31 @@ public class FR3SafetyDevices : MonoBehaviour
         return device;
     }
 
-    private static Transform Anchor(Transform robotBase, string name, Vector3 robotPosition)
+    /// <summary>
+    /// An M12 cable plug in a socket on the base: a knurled nut against the socket face and the plug body, along
+    /// <paramref name="robotOut"/>. Returns the plug's back end, where the cable leaves (its forward is outward).
+    /// </summary>
+    private static Transform Plug(Transform robotBase, string name, Vector3 socketFace, Vector3 robotOut)
     {
-        var anchor = new GameObject(name).transform;
-        anchor.SetParent(robotBase, false);
-        anchor.localPosition = RobotFrame.ToUnity(robotPosition.x, robotPosition.y, robotPosition.z);
-        DeviceParts.Part(PrimitiveType.Cylinder, anchor, "Connector", Vector3.zero, new Vector3(0.025f, 0.008f, 0.025f),
-            new Color(0.15f, 0.15f, 0.16f), Quaternion.Euler(0, 0, 90));
-        return anchor;
+        var plug = new GameObject(name).transform;
+        plug.SetParent(robotBase, false);
+        plug.localPosition = RobotFrame.ToUnity(socketFace.x, socketFace.y, socketFace.z);
+        var outward = RobotFrame.ToUnity(robotOut.x, robotOut.y, robotOut.z).normalized;
+        if (outward == Vector3.zero) outward = Vector3.right;
+        plug.localRotation = Quaternion.LookRotation(outward, Mathf.Abs(outward.y) > 0.9f ? Vector3.forward : Vector3.up);
+
+        // A cylinder's axis is its local y, 2 units long: turn it onto the plug's z and scale y by half the length.
+        var along = Quaternion.Euler(90, 0, 0);
+        const float nutLength = 0.012f, bodyLength = 0.030f;
+        DeviceParts.Part(PrimitiveType.Cylinder, plug, "Nut", new Vector3(0, 0, nutLength / 2),
+            new Vector3(0.017f, nutLength / 2, 0.017f), new Color(0.62f, 0.63f, 0.65f), along);
+        DeviceParts.Part(PrimitiveType.Cylinder, plug, "Body", new Vector3(0, 0, nutLength + bodyLength / 2),
+            new Vector3(0.014f, bodyLength / 2, 0.014f), new Color(0.08f, 0.08f, 0.09f), along);
+
+        var end = new GameObject("Cable end").transform;
+        end.SetParent(plug, false);
+        end.localPosition = new Vector3(0, 0, nutLength + bodyLength);
+        return end;
     }
 
     /// <summary>

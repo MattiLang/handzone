@@ -57,7 +57,7 @@ public class PendantSafety : MonoBehaviour
     /// "Test &amp; Jog" mode can switch this on. Off, the device is still there and shows its position, but blocks nothing.
     /// </remarks>
     [Tooltip("Motion needs the enabling device in its middle position. Also switched on by the lab " +
-             "(LabDefinition.requireEnablingDevice). Off by default: the FR3 needs it only in Desk's Test & Jog.")]
+             "(LabDefinition.requireEnablingDevice, on for the FR3 lab, as jogging in Franka Desk needs it).")]
     public bool requireEnabling;
 
     /// <summary>The enabling device's position (Released when there is no device or nobody holds it).</summary>

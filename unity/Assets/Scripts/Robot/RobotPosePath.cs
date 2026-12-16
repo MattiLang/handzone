@@ -515,7 +515,7 @@ public class RobotPosePath : MonoBehaviour
 
     /// <summary>Controlled stop (robot:stop), allowed for everyone. Not an emergency stop.</summary>
     [ContextMenu("Stop")]
-    public void Stop() => _session?.StopRobot();
+    public void Stop() => _session?.StopRobot("pose path Stop (debug panel or context menu)");
 
     private void HandleResult(RobotResultOut result)
     {
@@ -633,7 +633,7 @@ public class RobotPosePath : MonoBehaviour
 
     private void OnGUI()
     {
-        if (!showDebugPanel) return;
+        if (!showDebugPanel || GhostParts.HideDebugPanels(_session)) return;
 
         GUILayout.BeginArea(new Rect(10, 320, 380, 380), GUI.skin.box);
         GUILayout.Label($"Pose path ({_waypoints.Count} waypoints, speed {speed:P0} = {GhostParts.EffectiveSpeed(_session?.RobotDescription, speed):P0} of the robot's limits)");

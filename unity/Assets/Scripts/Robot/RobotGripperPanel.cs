@@ -195,7 +195,7 @@ public class RobotGripperPanel : MonoBehaviour
 
     /// <summary>Controlled stop of arm and gripper (robot:stop), allowed for everyone. Not an emergency stop.</summary>
     [ContextMenu("Stop")]
-    public void Stop() => _session?.StopRobot();
+    public void Stop() => _session?.StopRobot("gripper panel Stop (debug panel or context menu)");
 
     private void HandleResult(RobotResultOut result)
     {
@@ -254,7 +254,7 @@ public class RobotGripperPanel : MonoBehaviour
 
     private void OnGUI()
     {
-        if (!showDebugPanel) return;
+        if (!showDebugPanel || GhostParts.HideDebugPanels(_session)) return;
 
         GUILayout.BeginArea(new Rect(400, 10, 320, 230), GUI.skin.box);
         var state = _session?.RobotState;

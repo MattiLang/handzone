@@ -218,13 +218,42 @@ public abstract class TetheredDevice : MonoBehaviour
         if (_cable != null) Destroy(_cable.gameObject);
     }
 
+    private readonly System.Collections.Generic.List<Vector3> _route = new();
+
     /// <summary>
-    /// A sagging quadratic Bezier from the anchor to the device: the slack (cable length minus span) sets the sag,
-    /// as for a cable folded at its middle (sag = sqrt(L² - d²) / 2). Points below the floor lie on the floor.
+    /// The cable along its route (<see cref="LabSurfaces.Route"/>): off the robot table, under the tables along the
+    /// floor and up onto the device, never through a table. Without surfaces: a sagging curve (see below).
     /// </summary>
     private void DrawCable()
     {
         if (_cable == null || Anchor == null || CableExit == null) return;
+        if (Surfaces != null)
+        {
+            // Out of the plug along its axis (the anchor's forward), bending down onto the surface below it, then
+            // the routed path from there.
+            var r = cableWidth / 2;
+            var plug = Anchor.position;
+            var lead = plug + Anchor.forward * 0.03f;
+            var down = plug + Anchor.forward * 0.055f;
+            down.y = Surfaces.SurfaceHeight(down) + r;
+            var bend = Vector3.Lerp(lead, down, 0.5f) + Anchor.forward * 0.01f;
+            Surfaces.Route(down, CableExit.position, r, _route);
+            _route.InsertRange(0, new[] { plug, lead, bend });
+            _cable.positionCount = _route.Count;
+            for (var i = 0; i < _route.Count; i++) _cable.SetPosition(i, _route[i]);
+            return;
+        }
+
+        DrawSaggingCable();
+    }
+
+    /// <summary>
+    /// A sagging quadratic Bezier from the anchor to the device: the slack (cable length minus span) sets the sag,
+    /// as for a cable folded at its middle (sag = sqrt(L² - d²) / 2).
+    /// </summary>
+    private void DrawSaggingCable()
+    {
+        _cable.positionCount = CablePoints;
         var a = Anchor.position;
         var b = CableExit.position;
         var span = Vector3.Distance(a, b);
@@ -291,6 +320,115 @@ public class LabSurfaces
                 p[2] >= top.z - 0.02f && top.z > z)
                 z = top.z;
         return _base.TransformPoint(RobotFrame.ToUnity(p[0], p[1], z)).y;
+    }
+
+    // ---------------------------------------------------------------- cable route
+
+    /// <summary>
+    /// The path of a cable from its connector to a device (world points), lying on things rather than through them:
+    /// across the table top it starts on to that table's nearest edge, over the edge down to the floor, along the floor
+    /// (under the tables), and up the edge of the table the device is on (nearest the device) and over that edge;
+    /// for a device that is on no table, straight up from the floor below it. The last span, to the device, sags
+    /// and lies on the surface under it. <paramref name="radius"/> keeps the cable on surfaces, not in them.
+    /// </summary>
+    public void Route(Vector3 anchorWorld, Vector3 deviceWorld, float radius, System.Collections.Generic.List<Vector3> points)
+    {
+        points.Clear();
+        var a = Robot(anchorWorld);
+        var d = Robot(deviceWorld);
+        var floor = FloorZ + radius;
+        points.Add(anchorWorld);
+
+        var from = TopUnder(a);
+        if (from >= 0)
+        {
+            var top = _tops[from];
+            var (edge, outward) = NearestEdge(top, a);
+            points.Add(World(edge, top.z + radius));
+            points.Add(World(edge + outward * 0.02f, top.z - 0.02f)); // over the edge
+            points.Add(World(edge + outward * 0.03f, floor));
+        }
+        else
+        {
+            points.Add(World(new Vector2(a.x, a.y), floor));
+        }
+
+        Vector3 spanStart;
+        var to = TopUnder(d);
+        if (to >= 0)
+        {
+            var top = _tops[to];
+            var (edge, outward) = NearestEdge(top, d);
+            var outside = edge + outward * 0.015f;
+            points.Add(World(outside, floor));
+            points.Add(World(outside, top.z + radius)); // up the table's side
+            spanStart = World(edge - outward * 0.02f, top.z + radius); // over the edge onto the top
+        }
+        else
+        {
+            spanStart = World(new Vector2(d.x, d.y), floor);
+        }
+
+        points.Add(spanStart);
+
+        // The last span sags a little (more when the device is held up) and lies on whatever is under it.
+        const int samples = 12;
+        var length = Vector3.Distance(spanStart, deviceWorld);
+        var control = (spanStart + deviceWorld) / 2 + Vector3.down * (0.3f * length);
+        for (var i = 1; i < samples; i++)
+        {
+            var t = i / (float)samples;
+            var u = 1 - t;
+            var p = u * u * spanStart + 2 * u * t * control + t * t * deviceWorld;
+            var surface = SurfaceHeight(p) + radius;
+            if (p.y < surface) p.y = surface;
+            points.Add(p);
+        }
+
+        points.Add(deviceWorld);
+    }
+
+    private Vector3 Robot(Vector3 world)
+    {
+        var p = RobotFrame.PositionToRobot(_base.InverseTransformPoint(world));
+        return new Vector3((float)p[0], (float)p[1], (float)p[2]);
+    }
+
+    private Vector3 World(Vector2 xy, float z) => _base.TransformPoint(RobotFrame.ToUnity(xy.x, xy.y, z));
+
+    /// <summary>The top whose area contains the point and that it rests on or is above, highest first; -1 if none.</summary>
+    private int TopUnder(Vector3 p)
+    {
+        var best = -1;
+        for (var i = 0; i < _tops.Count; i++)
+        {
+            var t = _tops[i];
+            if (p.x < t.xMin || p.x > t.xMax || p.y < t.yMin || p.y > t.yMax || p.z < t.z - 0.05f) continue;
+            if (best < 0 || t.z > _tops[best].z) best = i;
+        }
+
+        return best;
+    }
+
+    /// <summary>The point on a top's nearest edge to a point (robot x, y) and that edge's outward direction.</summary>
+    private static (Vector2 edge, Vector2 outward) NearestEdge((float xMin, float xMax, float yMin, float yMax, float z) t,
+        Vector3 p)
+    {
+        const float inset = 0.03f; // keep off the corners
+        var x = Mathf.Clamp(p.x, t.xMin + inset, t.xMax - inset);
+        var y = Mathf.Clamp(p.y, t.yMin + inset, t.yMax - inset);
+        var options = new[]
+        {
+            (p.x - t.xMin, new Vector2(t.xMin, y), Vector2.left),
+            (t.xMax - p.x, new Vector2(t.xMax, y), Vector2.right),
+            (p.y - t.yMin, new Vector2(x, t.yMin), Vector2.down),
+            (t.yMax - p.y, new Vector2(x, t.yMax), Vector2.up)
+        };
+        var best = options[0];
+        foreach (var option in options)
+            if (option.Item1 < best.Item1)
+                best = option;
+        return (best.Item2, best.Item3);
     }
 }
 

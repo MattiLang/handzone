@@ -55,11 +55,31 @@ public class EnablingDevice : TetheredDevice
     [Tooltip("Above this value: position 2 (panic), until released below the enable threshold.")]
     [Range(0f, 1f)] public float panicThreshold = 0.85f;
 
+    [Tooltip("Without a headset (the XR Interaction Simulator, whose trigger key is only 0 or 1), a full trigger " +
+             "counts as the middle position, so jogging can be tried in the Editor. Panic: the context menu " +
+             "\"Squeeze hard (panic)\". With a headset the analog trigger is used as it is.")]
+    public bool simulatorTriggerEnables = true;
+
     [Tooltip("Handle length [m]. The real XY2-AU1's size is not measured yet.")]
     public float handleLength = 0.25f;
 
     /// <summary>The switch position, 0, 1 or 2.</summary>
     public int Position { get; private set; }
+
+    /// <summary>
+    /// How many enabling devices are held and pressed now (position 1 or 2), e.g. to hide the screen-space debug
+    /// panels, whose Stop buttons a mouse click could hit, as soon as someone gets ready to move the robot.
+    /// </summary>
+    public static int PressedCount { get; private set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetCount() => PressedCount = 0; // also without a domain reload on entering Play mode
+
+    private void OnDisable()
+    {
+        if (Position != 0) PressedCount--;
+        Position = 0;
+    }
 
     /// <summary>The input value read this frame (0 when not held).</summary>
     public float Value { get; private set; }
@@ -111,6 +131,7 @@ public class EnablingDevice : TetheredDevice
         {
             position = 0;
             _panicLatched = false;
+            _simulatedPanic = false;
         }
         else if (Value > panicThreshold || _panicLatched)
         {
@@ -130,6 +151,7 @@ public class EnablingDevice : TetheredDevice
     {
         Value = 0;
         _panicLatched = false;
+        _simulatedPanic = false;
         SetPosition(0, pulled ? "The cable pulled the enabling device from your hand." : "Enabling device let go.");
     }
 
@@ -137,7 +159,41 @@ public class EnablingDevice : TetheredDevice
     {
         if (Holder is not XRBaseInputInteractor input) return 0;
         var reader = switchInput == Source.Trigger ? input.activateInput : input.selectInput;
-        return reader != null ? reader.ReadValue() : 0;
+        var value = reader != null ? reader.ReadValue() : 0;
+        if (_simulatedPanic) return value > 0 ? 1f : 0f; // until the trigger is let go
+        // The simulator's trigger is on/off: a full press means the middle position there.
+        if (simulatorTriggerEnables && value > panicThreshold && SimulatorDrivesHands())
+            return (enableThreshold + panicThreshold) / 2;
+        return value;
+    }
+
+    private UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation.XRInteractionSimulator _simulator;
+    private float _simulatorCheckedAt = float.NegativeInfinity;
+
+    /// <summary>
+    /// Only while the XR Interaction Simulator drives the hands: no headset is active (with the Quest over Link a
+    /// full squeeze stays panic) and an enabled simulator is in the scene. Never in a build without the simulator.
+    /// </summary>
+    private bool SimulatorDrivesHands()
+    {
+        if (UnityEngine.XR.XRSettings.isDeviceActive) return false;
+        if (_simulator == null && Time.unscaledTime - _simulatorCheckedAt > 1f)
+        {
+            _simulatorCheckedAt = Time.unscaledTime;
+            _simulator = FindFirstObjectByType<UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation.XRInteractionSimulator>();
+        }
+
+        return _simulator != null && _simulator.isActiveAndEnabled;
+    }
+
+    private bool _simulatedPanic;
+
+    /// <summary>Simulator stand-in for squeezing hard: panic until the trigger is let go.</summary>
+    [ContextMenu("Squeeze hard (panic)")]
+    public void SqueezeHard()
+    {
+        if (Holder == null) return;
+        _simulatedPanic = true;
     }
 
     private void SetPosition(int position, string why)
@@ -145,6 +201,8 @@ public class EnablingDevice : TetheredDevice
         if (position == Position) return;
         var before = Position;
         Position = position;
+        if (before == 0) PressedCount++;
+        else if (position == 0) PressedCount--;
         if (position == 1) Haptic(Holder, 0.35f, 0.03f);
         if (position == 2) Haptic(Holder, 1f, 0.25f);
 
@@ -154,6 +212,7 @@ public class EnablingDevice : TetheredDevice
             2 => "Enabling device squeezed hard (panic).",
             _ => "Enabling device enabled."
         };
+        PendantLog.Log($"enabling device position {before} -> {position} (value {Value:0.00}): {why}");
         if (_safety == null) return;
         _safety.SetEnable(position switch
         {
@@ -161,6 +220,5 @@ public class EnablingDevice : TetheredDevice
             2 => PendantSafety.EnableState.Panic,
             _ => PendantSafety.EnableState.Released
         }, why);
-        if (before == 1 && position != 1) Debug.Log($"EnablingDevice: {why}");
     }
 }

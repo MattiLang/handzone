@@ -100,7 +100,7 @@ public class EmergencyStopDevice : TetheredDevice
     private void Start()
     {
         // The trigger while holding the housing presses the mushroom.
-        Grab.activated.AddListener(_ => Press());
+        Grab.activated.AddListener(_ => Press("trigger while holding the housing"));
     }
 
     protected override void Update()
@@ -122,7 +122,7 @@ public class EmergencyStopDevice : TetheredDevice
         if (!Pressed)
         {
             // Selecting a mushroom that is up presses it; the same selection cannot also release it.
-            Press();
+            Press($"selected by {interactor.transform.name}");
             return;
         }
 
@@ -138,17 +138,19 @@ public class EmergencyStopDevice : TetheredDevice
         if (interactor == null) return;
         // The hand that carries the housing does not press it by accident.
         if (Holder != null && ReferenceEquals(interactor, Holder)) return;
-        Press();
+        Press($"poked by {other.name}");
     }
 
     [ContextMenu("Press")]
-    public void Press()
+    public void Press() => Press("context menu or trigger while holding");
+
+    public void Press(string how)
     {
         if (Pressed) return;
         Pressed = true;
         _mushroom.localPosition = _mushroomUp - new Vector3(0, pressTravel, 0);
         Haptic(Holder, 0.8f, 0.1f);
-        Debug.Log("EmergencyStopDevice: pressed.");
+        PendantLog.Log($"virtual e-stop PRESSED ({how})");
         if (_safety != null) _safety.SetEStop(true);
     }
 
@@ -161,7 +163,7 @@ public class EmergencyStopDevice : TetheredDevice
         _twister = null;
         _mushroom.localPosition = _mushroomUp;
         Haptic(Holder, 0.4f, 0.05f);
-        Debug.Log("EmergencyStopDevice: released.");
+        PendantLog.Log("virtual e-stop released (twisted)");
         if (_safety != null) _safety.SetEStop(false);
     }
 }

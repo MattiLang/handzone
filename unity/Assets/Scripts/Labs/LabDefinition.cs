@@ -74,8 +74,8 @@ public class LabDefinition : ScriptableObject
 
     [Header("Safety props (training only, never safety functions)")]
     [Tooltip("Pendant motion needs the virtual enabling device in its middle position, in labs that have one " +
-             "(FR3SafetyDevices). Off by default: the FR3 needs its enabling device only in Desk's Test & Jog, " +
-             "not in the Execution mode HANDZONe uses. The virtual emergency stop works either way.")]
+             "(FR3SafetyDevices), as jogging in Franka Desk needs the enabling device. On for the FR3 lab. " +
+             "The virtual emergency stop works either way.")]
     public bool requireEnablingDevice;
 
     /// <summary>True when Virtual robot starts a simulator of <see cref="virtualModel"/> per student (virtual:robot).</summary>

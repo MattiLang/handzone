@@ -436,10 +436,22 @@ public class SessionClient : MonoBehaviour
     public Task<RobotAck> RecoverRobot() => EmitRobotCommand("robot:recover", null);
 
     /// <summary>robot:stop: a controlled stop, allowed for every participant. Not an emergency stop.</summary>
-    public void StopRobot() => _client?.EmitAsync("robot:stop");
+    /// <param name="cause">Why it is sent, for the log (e.g. "STOP button"); the call site is logged as well.</param>
+    public void StopRobot(string cause = null, [System.Runtime.CompilerServices.CallerFilePath] string file = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        PendantLog.Log($"robot:stop sent, cause: {cause ?? "(not given)"} at {PendantLog.Site(file, line)}; {PendantLog.Pose(this)}");
+        _client?.EmitAsync("robot:stop");
+    }
 
     /// <summary>robot:stop, answered once the driver has brought the robot to rest (Ok) or could not (Error).</summary>
-    public Task<RobotAck> StopRobotConfirmed() => EmitRobotCommand("robot:stop", null);
+    public Task<RobotAck> StopRobotConfirmed(string cause = null,
+        [System.Runtime.CompilerServices.CallerFilePath] string file = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        PendantLog.Log($"robot:stop sent, cause: {cause ?? "(not given)"} at {PendantLog.Site(file, line)}; {PendantLog.Pose(this)}");
+        return EmitRobotCommand("robot:stop", null);
+    }
 
     private const float RobotCommandTimeoutSeconds = 10;
 
@@ -565,7 +577,12 @@ public class SessionClient : MonoBehaviour
 
     public void SendUnityPendant(Vector6D message) => _client.EmitAsync("unity:pendant", message);
 
-    public void EmergencyStop() => _client.EmitAsync("motion:emergency_stop");
+    public void EmergencyStop([System.Runtime.CompilerServices.CallerFilePath] string file = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        PendantLog.Log($"motion:emergency_stop sent at {PendantLog.Site(file, line)}; {PendantLog.Pose(this)}");
+        _client.EmitAsync("motion:emergency_stop");
+    }
 
     private async void OnDestroy()
     {

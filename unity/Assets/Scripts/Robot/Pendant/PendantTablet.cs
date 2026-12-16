@@ -120,6 +120,15 @@ public class PendantTablet : MonoBehaviour
     private float _previewPressTime;
     private string _planningPose; // a preview on its way
     private bool _moving;
+    private string _goId; // the last Go's move id, for logging its final result
+
+    /// <summary>Logs the final result of the last Go.</summary>
+    private void LogGoResult(RobotResultOut result)
+    {
+        if (_goId == null || result.Id != _goId || result.Status == RobotResultStatusEnum.Accepted) return;
+        _goId = null;
+        PendantLog.Log($"Go result {PendantLog.Result(result)}; {PendantLog.Pose(_session)}");
+    }
 
     // sequence page
     private readonly List<Button> _stepRows = new();
@@ -145,6 +154,7 @@ public class PendantTablet : MonoBehaviour
         _runner.OnChanged += RefreshLists;
         _session.OnUnityPlayerData += HandlePlayers;
         _session.OnRobotDescription += HandleDescription;
+        _session.OnRobotResult += LogGoResult;
 
         BuildTablet();
         _built = true;
@@ -161,7 +171,7 @@ public class PendantTablet : MonoBehaviour
 
     private void ResetChoices()
     {
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll("pendant choices reset (tablet shown)");
         _jogger.stepMode = false;
         _jogger.frame = PendantJogger.Frame.Base;
     }
@@ -172,6 +182,7 @@ public class PendantTablet : MonoBehaviour
         {
             _session.OnUnityPlayerData -= HandlePlayers;
             _session.OnRobotDescription -= HandleDescription;
+            _session.OnRobotResult -= LogGoResult;
         }
 
         _ghost?.Destroy();
@@ -280,7 +291,7 @@ public class PendantTablet : MonoBehaviour
         {
             if (_session.PendantOwner != _session.ClientId) _session.TakeControlPermission();
         });
-        grab.selectExited.AddListener(_ => _jogger.ReleaseAll());
+        grab.selectExited.AddListener(_ => _jogger.ReleaseAll("tablet let go"));
     }
 
     private void BuildStatusBar(Transform parent)
@@ -452,19 +463,19 @@ public class PendantTablet : MonoBehaviour
 
     private void SetCartesian(bool cartesian)
     {
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll("joint/cartesian switched");
         _cartesian = cartesian;
     }
 
     private void SetFrame(PendantJogger.Frame frame)
     {
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll("frame switched");
         _jogger.frame = frame;
     }
 
     private void SetStepMode(bool step)
     {
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll("step mode switched");
         _jogger.stepMode = step;
     }
 
@@ -551,7 +562,7 @@ public class PendantTablet : MonoBehaviour
         var run = PendantUi.Row(page.transform, "Run", 46, 6);
         PendantUi.Button(run, "Run", 120, () => StartSequence(true), PendantUi.Good);
         PendantUi.Button(run, "Step", 120, () => StartSequence(false));
-        PendantUi.Button(run, "Stop", 120, () => _runner.Stop("Sequence stopped."), PendantUi.Danger);
+        PendantUi.Button(run, "Stop", 120, () => _runner.Stop("Sequence stopped (Stop button on the Sequence tab)."), PendantUi.Danger);
         _runnerLabel = PendantUi.Label(run, "", 17, -1, TextAlignmentOptions.MidlineLeft, PendantUi.Muted);
         return page;
     }
@@ -560,7 +571,7 @@ public class PendantTablet : MonoBehaviour
 
     private void ShowTab(Tab tab)
     {
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll("tab changed");
         _tab = tab;
         foreach (var pair in _pages) pair.Value.SetActive(pair.Key == tab);
         HideGhost();
@@ -882,9 +893,13 @@ public class PendantTablet : MonoBehaviour
         var target = PendantSequenceRunner.TargetFor(pose, _previewLinear, out _);
         HideGhost();
         _moving = true;
+        PendantLog.Log($"Go sent: {pose.name} ({(_previewLinear ? "linear" : "joints")}), speed {_jogger.speed:0.00}; " +
+                       PendantLog.Pose(_session));
         var ack = await _session.MoveRobot(target, _jogger.speed);
         _moving = false;
         if (this == null) return;
+        PendantLog.Log(ack.Ok ? $"Go answer {PendantLog.Result(ack.Result)}" : $"Go not accepted: {ack.Error}");
+        if (ack.Ok && ack.Result != null && ack.Result.Status == RobotResultStatusEnum.Accepted) _goId = ack.Result.Id;
         if (!ack.Ok) _jogger.Say(ack.Error);
         else if (ack.Result?.Status == RobotResultStatusEnum.Rejected) _jogger.Say(PendantJogger.Describe(ack.Result));
         else _jogger.Say($"Moving to {pose.name}.");
@@ -1124,14 +1139,14 @@ public class PendantTablet : MonoBehaviour
         // and nothing moves again until the student presses Unlock.
         _jogger.StopLatched = true;
         _stopResult = "STOPPING...";
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll($"stop latched: {why}");
         HideGhost();
         _runner.Stop(why, sendStop: false);
         _jogger.Say("Stopping...");
-        var ack = await _session.StopRobotConfirmed();
+        var ack = await _session.StopRobotConfirmed($"pendant StopAll: {why}");
         if (this == null) return;
         var message = ack.Ok ? "Robot stopped." : $"STOP failed: {ack.Error}";
-        Debug.Log($"Pendant STOP: {message}");
+        PendantLog.Log($"STOP answered: {message}; {PendantLog.Pose(_session)}");
         _stopResult = ack.Ok ? "STOPPED." : $"STOP NOT CONFIRMED: {ack.Error}.";
         _jogger.Say(message);
     }
@@ -1150,7 +1165,7 @@ public class PendantTablet : MonoBehaviour
         var commanded = sequence || _moving || _jogger.StepActive || _session.RobotState?.Mode == "moving";
         if (!commanded && !_jogger.Holding) return;
 
-        _jogger.ReleaseAll();
+        _jogger.ReleaseAll($"enabling device: {why}");
         HideGhost();
         if (sequence) _runner.Stop(why, sendStop: false);
         if (!commanded)
@@ -1160,8 +1175,9 @@ public class PendantTablet : MonoBehaviour
         }
 
         _jogger.Say($"{why} Stopping...");
-        var ack = await _session.StopRobotConfirmed();
+        var ack = await _session.StopRobotConfirmed($"enabling device left position 1 during a commanded move: {why}");
         if (this == null) return;
+        PendantLog.Log($"STOP answered: {(ack.Ok ? "robot stopped" : ack.Error)}; {PendantLog.Pose(_session)}");
         _jogger.Say(ack.Ok ? $"{why} Robot stopped." : $"{why} STOP failed: {ack.Error}");
     }
 

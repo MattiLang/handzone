@@ -360,7 +360,7 @@ public class RobotGhostTarget : MonoBehaviour
 
     /// <summary>Controlled stop (robot:stop), allowed for everyone. Not an emergency stop.</summary>
     [ContextMenu("Stop")]
-    public void Stop() => _session?.StopRobot();
+    public void Stop() => _session?.StopRobot("ghost target Stop (debug panel or context menu)");
 
     /// <summary>Puts the target back on the robot's current TCP.</summary>
     [ContextMenu("Reset target")]
@@ -496,7 +496,7 @@ public class RobotGhostTarget : MonoBehaviour
 
     private void OnGUI()
     {
-        if (!showDebugPanel) return;
+        if (!showDebugPanel || GhostParts.HideDebugPanels(_session)) return;
 
         GUILayout.BeginArea(new Rect(10, 10, 380, 300), GUI.skin.box);
         var description = _session?.RobotDescription;

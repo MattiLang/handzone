@@ -51,21 +51,21 @@ public class PendantHoldButton : MonoBehaviour, IPointerDownHandler, IPointerUpH
         jogger.Press(mode, axis, direction, this);
     }
 
-    public void OnPointerUp(PointerEventData eventData) => End();
+    public void OnPointerUp(PointerEventData eventData) => End("jog button released (pointer up)");
 
-    public void OnPointerExit(PointerEventData eventData) => End();
+    public void OnPointerExit(PointerEventData eventData) => End("pointer left the jog button");
 
-    private void OnDisable() => End();
+    private void OnDisable() => End("jog button disabled");
 
     private void OnApplicationFocus(bool focus)
     {
-        if (!focus) End();
+        if (!focus) End("application lost focus");
     }
 
-    private void End()
+    private void End(string why)
     {
         if (!_held) return;
         _held = false;
-        if (jogger != null) jogger.Release(this);
+        if (jogger != null) jogger.Release(this, why);
     }
 }

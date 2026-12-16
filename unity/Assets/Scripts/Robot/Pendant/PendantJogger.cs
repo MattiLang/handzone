@@ -106,6 +106,8 @@ public class PendantJogger : MonoBehaviour
         public string Id;
         public object Owner;
         public bool SawJogging; // robot:state has shown mode "jogging" during this hold
+        public Frame Frame; // for the log: the frame when the hold began
+        public float Started; // Time.unscaledTime
     }
 
     private void Start()
@@ -126,16 +128,40 @@ public class PendantJogger : MonoBehaviour
         if (_session != null) _session.OnRobotResult -= HandleResult;
     }
 
-    private void OnDisable() => _hold = null;
+    private void OnDisable() => EndHold("pendant disabled");
 
     private void OnApplicationFocus(bool focus)
     {
-        if (!focus) _hold = null;
+        if (!focus) EndHold("application lost focus");
     }
 
     private void OnApplicationPause(bool paused)
     {
-        if (paused) _hold = null;
+        if (paused) EndHold("application paused");
+    }
+
+    /// <summary>Stops refreshing the hold (the driver ends the jog when its TTL runs out), logging why once.</summary>
+    private void EndHold(string why)
+    {
+        if (_hold == null) return;
+        PendantLog.Log($"jog refresh end {_hold.Id} ({Name(_hold)}): {why}; held {Time.unscaledTime - _hold.Started:0.00} s; " +
+                       PendantLog.Pose(_session));
+        _hold = null;
+        HoldingCount--;
+    }
+
+    /// <summary>How many pendants hold a jog now (e.g. to hide the debug panels' Stop buttons while jogging).</summary>
+    public static int HoldingCount { get; private set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetCount() => HoldingCount = 0; // also without a domain reload on entering Play mode
+
+    private string Name(Hold hold)
+    {
+        if (hold.Mode == RobotJogModeEnum.Joint) return $"joint J{hold.Axis + 1} {(hold.Direction > 0 ? "+" : "-")}";
+        var axes = new[] { "x", "y", "z", "rx", "ry", "rz" };
+        var axis = hold.Axis >= 0 && hold.Axis < axes.Length ? axes[hold.Axis] : hold.Axis.ToString();
+        return $"cartesian {hold.Frame.ToString().ToLower()} {axis} {(hold.Direction > 0 ? "+" : "-")}";
     }
 
     /// <summary>Whether a step (one robot:move from step mode) is on its way or running.</summary>
@@ -194,6 +220,7 @@ public class PendantJogger : MonoBehaviour
         var blocker = Blocker();
         if (blocker != null)
         {
+            PendantLog.Log($"jog refused by the pendant ({mode} axis {axis} {(direction > 0 ? "+" : "-")}): {blocker}");
             Say(blocker);
             return;
         }
@@ -206,24 +233,29 @@ public class PendantJogger : MonoBehaviour
         }
 
         // A fresh id per hold: a hold that ended (expired) cannot be refreshed again.
+        EndHold("a new jog button was pressed");
         _hold = new Hold
         {
-            Mode = mode, Axis = axis, Direction = direction, Owner = owner,
+            Mode = mode, Axis = axis, Direction = direction, Owner = owner, Frame = frame, Started = Time.unscaledTime,
             Id = $"pendant-{++_jogCounter}-{Guid.NewGuid().ToString("N").Substring(0, 8)}"
         };
+        HoldingCount++;
         _lastJogId = _hold.Id;
         _nextRefresh = 0;
+        var velocity = Velocity(_hold);
+        PendantLog.Log($"jog start {_hold.Id} ({Name(_hold)}): speed {speed:0.00}, ttl {TtlMs} ms, " +
+                       $"velocity [{PendantLog.Join(velocity)}]; {PendantLog.Pose(_session)}");
         SendRefresh();
     }
 
     /// <summary>A jog button went up, lost the pointer, or was disabled: stop refreshing.</summary>
-    public void Release(object owner)
+    public void Release(object owner, string why = "jog button released")
     {
-        if (_hold != null && _hold.Owner == owner) _hold = null;
+        if (_hold != null && _hold.Owner == owner) EndHold(why);
     }
 
     /// <summary>Ends any hold, e.g. when the tablet is let go of or a tab changes.</summary>
-    public void ReleaseAll() => _hold = null;
+    public void ReleaseAll(string why = "released by the pendant") => EndHold(why);
 
     private void Update()
     {
@@ -232,7 +264,7 @@ public class PendantJogger : MonoBehaviour
         var blocker = Blocker();
         if (blocker != null)
         {
-            _hold = null;
+            EndHold($"blocked: {blocker}");
             Say(blocker);
             return;
         }
@@ -243,7 +275,7 @@ public class PendantJogger : MonoBehaviour
         if (mode == "jogging") _hold.SawJogging = true;
         else if (_hold.SawJogging)
         {
-            _hold = null;
+            EndHold($"robot mode changed to {mode} during the jog");
             Say($"The jog was ended (robot {mode}). Press again to jog.");
             return;
         }
@@ -256,7 +288,7 @@ public class PendantJogger : MonoBehaviour
         var velocity = Velocity(_hold);
         if (velocity == null)
         {
-            _hold = null;
+            EndHold("no velocity (axis not available or tool orientation unknown)");
             return;
         }
 
@@ -354,10 +386,16 @@ public class PendantJogger : MonoBehaviour
             return;
 
         _activeStepId = "sending";
+        var stepName = mode == RobotJogModeEnum.Joint
+            ? $"joint J{axis + 1} {(direction > 0 ? "+" : "-")}{AngleStepDegrees} deg"
+            : $"cartesian {frame.ToString().ToLower()} axis {axis} {(direction > 0 ? "+" : "-")}" +
+              (axis < 3 ? $"{LinearStepMetres * 1000} mm" : $"{AngleStepDegrees} deg");
+        PendantLog.Log($"step sent ({stepName}), speed {speed:0.00}; {PendantLog.Pose(_session)}");
         var ack = await _session.MoveRobot(target, speed);
         if (this == null) return;
         if (!ack.Ok)
         {
+            PendantLog.Log($"step not accepted: {ack.Error}");
             _activeStepId = null;
             Say(ack.Error);
             return;
@@ -365,6 +403,7 @@ public class PendantJogger : MonoBehaviour
 
         if (ack.Result?.Status == RobotResultStatusEnum.Rejected)
         {
+            PendantLog.Log($"step result {PendantLog.Result(ack.Result)}; {PendantLog.Pose(_session)}");
             _activeStepId = null;
             Say(Describe(ack.Result));
             return;
@@ -402,7 +441,10 @@ public class PendantJogger : MonoBehaviour
             // or rejected. An id of "" is a refusal without control, answered to every refresh.
             // Any of these ends the hold here, even while the button is still down: the student presses again.
             if (result.Id != "" && result.Id != _lastJogId) return;
-            if (_hold != null && (result.Id == "" || result.Id == _hold.Id)) _hold = null;
+            // Refusals without an id come for every refresh: log only the first, as the hold ends here.
+            if (result.Id != "" || _hold != null)
+                PendantLog.Log($"jog result {PendantLog.Result(result)}; {PendantLog.Pose(_session)}");
+            if (_hold != null && (result.Id == "" || result.Id == _hold.Id)) EndHold($"driver result {result.Status} {result.Code}");
             if (result.Status != RobotResultStatusEnum.Succeeded) Say(Describe(result));
             return;
         }
@@ -410,6 +452,7 @@ public class PendantJogger : MonoBehaviour
         if (result.Command == RobotCommandEnum.Move && _activeStepId != null && result.Id == _activeStepId &&
             result.Status != RobotResultStatusEnum.Accepted)
         {
+            PendantLog.Log($"step result {PendantLog.Result(result)}; {PendantLog.Pose(_session)}");
             _activeStepId = null;
             if (result.Status != RobotResultStatusEnum.Succeeded) Say(Describe(result));
         }
