@@ -149,6 +149,7 @@ class Driver:
         try:
             match request:
                 case Stop():
+                    log.info("Stop %s requested | %s", request.id, self._pose_text())
                     await self._stop(code="stopped")
                     await self._result(request.id, "succeeded")
                 case Preview():
@@ -164,6 +165,9 @@ class Driver:
         except Rejected as r:
             if isinstance(request, Jog):
                 self._ended_jogs.append(request.id)
+            if not isinstance(request, Preview):
+                log.info("%s %s rejected: %s: %s | %s", type(request).__name__, request.id, r.code, r.message,
+                         self._pose_text())
             await self._result(request.id, "rejected", r.code, r.message)
 
     def _check_epoch(self, epoch: int) -> None:
@@ -211,6 +215,7 @@ class Driver:
         snap = await self._fresh_state()
         plan = await self._run(None, self._plan, snap.q, request.target)
         self._check_epoch(request.epoch)  # a stop may have arrived while planning
+        log.info("Move %s start: %s at speed %.2f | %s", request.id, plan.kind, request.speed, self._pose_text())
         await self._begin(_Active(request.id, "move", goal=plan.q_goal, line=plan.line), q_goal=list(plan.q_goal))
         # linear moves too run as their checked joint path (see Validator.plan_linear)
         await self._run(self._arm_pool, self.backend.move_joints, plan.waypoints, request.speed)
@@ -249,6 +254,8 @@ class Driver:
             return
         self._check_epoch(request.epoch)
         if not refresh:
+            log.info("Jog %s start: %s velocity %s, ttl %d ms | %s", request.id, request.mode,
+                     np.round(velocity, 3).tolist(), ttl, self._pose_text())
             await self._begin(_Active(request.id, "jog", jog_mode=request.mode))
         if request.mode == "joint":
             await self._run(self._arm_pool, self.backend.jog_joints, dq, ttl)
@@ -318,6 +325,8 @@ class Driver:
         if active is not None:
             if active.kind == "jog":
                 self._ended_jogs.append(active.id)
+            log.info("%s %s %s%s | %s", active.kind.capitalize(), active.id, status,
+                     f" ({code}: {message})" if message else f" ({code})" if code else "", self._pose_text())
             await self._result(active.id, status, code, message, final_error=final_error)
 
     async def _stop_arm(self) -> None:
@@ -468,6 +477,18 @@ class Driver:
             error=snap.errors)
 
     # --- helpers --------------------------------------------------------------------
+
+    def _pose_text(self) -> str:
+        """The latest measured pose for the log: TCP, heights above the table, joints."""
+        snap = self._snapshot
+        if snap is None:
+            return "pose unknown"
+        table = self.cfg.workspace.table_height
+        tcp = fr3.forward(snap.q, self.validator.tcp)[:3, 3]
+        hand = self.validator.lowest_hand_z(snap.q)
+        hand_text = "" if hand is None else f", gripper {(hand - table) * 1000:.0f} mm"
+        return (f"TCP ({tcp[0]:.3f}, {tcp[1]:.3f}, {tcp[2]:.3f}) m, above table: TCP {(tcp[2] - table) * 1000:.0f} mm"
+                f"{hand_text}; q {np.round(snap.q, 3).tolist()}")
 
     async def _run(self, pool, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(pool, fn, *args)

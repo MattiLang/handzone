@@ -105,6 +105,12 @@ class Validator:
         fingers = float(np.min(_FINGER_POINTS @ rotation.T[:, 2])) + origin[2]
         return np.array([housing, fingers]) - self._hand_floor
 
+    def lowest_hand_z(self, q: np.ndarray) -> float | None:
+        """Base-frame z of the lowest point of the hand model, or None without a Franka Hand."""
+        if not self._hand:
+            return None
+        return float(np.min(self._hand_margins(fr3.forward_frames(q, self.tcp)[fr3.DOF]))) + self._hand_floor
+
     def _workspace_violation(self, q: np.ndarray, reference: np.ndarray) -> str | None:
         m, m_ref = self.workspace_margins(q), self.workspace_margins(reference)
         bad = (m < 0) & (m < m_ref - _EPS)

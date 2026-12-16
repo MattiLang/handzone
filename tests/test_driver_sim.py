@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import socket
 import threading
 import time
@@ -380,6 +381,26 @@ async def test_jog_down_with_a_tilted_gripper_stops_above_the_table(c: Client):
     table = v.cfg.workspace.table_height
     assert lowest > table + 0.003, f"gripper {1000 * (lowest - table):.1f} mm above the table"
     assert fr3.forward_frames(c.q(), v.tcp)[-1][2, 3] > lowest + 0.02  # the TCP check alone would allow more
+
+
+def test_jogs_and_stops_are_logged_with_the_pose(driver_url, caplog):
+    caplog.set_level(logging.INFO, logger="handzone_franka.driver")
+
+    async def body():
+        async with Client(driver_url) as c:
+            for _ in range(4):
+                await c.send({"type": "jog", "id": "logged-jog", "mode": "joint",
+                              "velocity": [0, 0, 0, 0, 0, 0, 0.2], "ttl_ms": 200})
+                await asyncio.sleep(0.05)
+            assert (await c.final("logged-jog", timeout=5))["code"] == "expired"
+            await c.final(await c.send({"type": "stop", "id": "logged-stop"}))
+
+    asyncio.run(body())
+    text = caplog.text
+    assert "Jog logged-jog start: joint velocity [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2]" in text
+    assert "Jog logged-jog succeeded (expired)" in text
+    assert "Stop logged-stop requested" in text
+    assert "above table: TCP" in text and "gripper" in text
 
 
 @scenario
