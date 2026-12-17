@@ -199,10 +199,12 @@ public static class GhostParts
     /// <summary>
     /// The screen-space debug panels (with their Stop buttons) are hidden as soon as the enabling device is held and
     /// pressed, and while a pendant jog is held or the robot jogs: a mouse click in the Game view, invisible in the
-    /// headset, must not stop a jog.
+    /// headset, must not stop a jog. Also while the pendant tablet is in a hand or in Pendant view, so the student
+    /// sees the tablet and the robot, not the panels.
     /// </summary>
     public static bool HideDebugPanels(SessionClient session) =>
-        EnablingDevice.PressedCount > 0 || PendantJogger.HoldingCount > 0 || session?.RobotState?.Mode == "jogging";
+        EnablingDevice.PressedCount > 0 || PendantJogger.HoldingCount > 0 || PendantView.HidingCount > 0 ||
+        session?.RobotState?.Mode == "jogging";
 
     /// <summary>
     /// Why the robot or the connection blocks Execute right now; null when it may run. These are

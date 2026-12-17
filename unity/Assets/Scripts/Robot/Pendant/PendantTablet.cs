@@ -327,6 +327,12 @@ public class PendantTablet : MonoBehaviour
         _deviceLabel = PendantUi.Label(row, "", 18, 250, TextAlignmentOptions.MidlineRight, PendantUi.Muted);
         _deviceLabel.textWrappingMode = TextWrappingModes.NoWrap;
         _deviceLabel.gameObject.SetActive(false);
+
+        // Pendant view: puts the user in front of the tablet (see PendantView); lit while on.
+        var view = GetComponent<PendantView>();
+        if (view == null) view = gameObject.AddComponent<PendantView>();
+        var viewButton = PendantUi.Button(row, "View", 110, view.Toggle, null, 18);
+        _segments.Add((viewButton, () => view.Active));
     }
 
     private static GameObject Page(Transform body, string name)

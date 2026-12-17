@@ -105,15 +105,27 @@ public abstract class TetheredDevice : MonoBehaviour
         Grab.colliders.AddRange(colliders);
         Grab.movementType = XRBaseInteractable.MovementType.Instantaneous;
         Grab.throwOnDetach = false;
-        Grab.selectFilters.Add(new XRSelectFilterDelegate((_, _) => Time.unscaledTime >= _blockedUntil));
+        // While put in a hand by AttachTo, no other hand can take it: that would leave the first hand's manual
+        // select on, and it would then pick up whatever it touches.
+        Grab.selectFilters.Add(new XRSelectFilterDelegate((interactor, _) =>
+            Time.unscaledTime >= _blockedUntil && (_attachedTo == null || interactor == (IXRSelectInteractor)_attachedTo)));
         Grab.selectEntered.AddListener(args =>
         {
             _falling = false;
             _pulledAway = false;
+            PendantLog.Log($"{name} grabbed by {args.interactorObject?.transform.name} " +
+                           $"({(args.interactorObject as XRBaseInteractor)?.handedness})" +
+                           (_attachedTo != null ? ", put in the hand by Pendant view" : ""));
             OnGrabbed(args.interactorObject);
         });
-        Grab.selectExited.AddListener(_ =>
+        Grab.selectExited.AddListener(args =>
         {
+            PendantLog.Log($"{name} let go by {args.interactorObject?.transform.name}" +
+                           (args.isCanceled ? " (cancelled: the hand was disabled)" : "") +
+                           (_pulledAway ? " (cable pull)" : "") +
+                           (_attachedTo != null && args.interactorObject == (IXRSelectInteractor)_attachedTo
+                               ? ", was put in the hand by Pendant view" : ""));
+            if (_attachedTo != null && args.interactorObject == (IXRSelectInteractor)_attachedTo) _attachedTo = null;
             if (Grab.isSelected) return; // passed to the other hand
             var pulled = _pulledAway;
             _pulledAway = false;
@@ -122,6 +134,36 @@ public abstract class TetheredDevice : MonoBehaviour
         });
 
         BuildCable();
+    }
+
+    private XRBaseInteractor _attachedTo;
+
+    /// <summary>The hand <see cref="AttachTo"/> put the device in, while it holds it; else null.</summary>
+    public XRBaseInteractor AttachedTo => _attachedTo;
+
+    /// <summary>
+    /// Puts the device in <paramref name="hand"/> as if grabbed, through XRI's manual interaction (the same select as a
+    /// real grab: the same events, cable and logs), so it stays in the hand without holding the grip. Only when no hand
+    /// holds it. Undo with <see cref="Detach"/>. Being held never presses anything.
+    /// </summary>
+    public bool AttachTo(XRBaseInteractor hand)
+    {
+        if (Grab == null || hand == null || Holder != null || _attachedTo != null) return false;
+        _attachedTo = hand; // before the select, so the filter lets this hand in
+        hand.StartManualInteraction((IXRSelectInteractable)Grab);
+        if (Holder == (IXRSelectInteractor)hand) return true;
+        _attachedTo = null;
+        return false;
+    }
+
+    /// <summary>Lets go of a device put in a hand by <see cref="AttachTo"/>: the normal let-go (it drops).</summary>
+    public void Detach()
+    {
+        var hand = _attachedTo;
+        if (hand == null) return;
+        // Ending the manual select exits the selection once; the selectExited listener clears _attachedTo.
+        if (hand.isPerformingManualInteraction && hand.IsSelecting((IXRSelectInteractable)Grab)) hand.EndManualInteraction();
+        _attachedTo = null;
     }
 
     /// <summary>Puts the device back where it started (its holder).</summary>
@@ -155,7 +197,9 @@ public abstract class TetheredDevice : MonoBehaviour
             _pulledAway = true;
             _blockedUntil = Time.unscaledTime + RegrabBlockSeconds; // the grip is still closed: no instant re-grab
             Haptic(holder, 1f, 0.3f);
-            Grab.interactionManager.SelectExit(holder, (IXRSelectInteractable)Grab);
+            // A device put in the hand by AttachTo: end the manual select, which exits it (once).
+            if (_attachedTo != null && holder == (IXRSelectInteractor)_attachedTo) Detach();
+            else Grab.interactionManager.SelectExit(holder, (IXRSelectInteractable)Grab);
             return;
         }
 
