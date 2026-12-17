@@ -479,6 +479,15 @@ public class PendantJogger : MonoBehaviour
 
     public static string Describe(RobotResultOut result)
     {
+        // A known workspace limit gets a plain line with a suggestion; the status bar is one line, so the
+        // driver's own text (with "violated by N mm") goes to the pendant log only.
+        var plain = WorkspaceLimitText.Explain(result.Message, result.Command == RobotCommandEnum.Jog);
+        if (plain != null)
+        {
+            PendantLog.Log($"workspace limit shown as \"{plain}\" for {PendantLog.Result(result)}");
+            return plain;
+        }
+
         var text = string.IsNullOrEmpty(result.Message) ? result.Code : result.Message;
         return $"{result.Command} {result.Status.ToString().ToLower()}" + (string.IsNullOrEmpty(text) ? "." : $": {text}");
     }
