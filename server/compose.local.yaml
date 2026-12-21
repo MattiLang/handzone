@@ -1,5 +1,13 @@
 name: handzone-local
 services:
+  unity-restore:
+    build: ./unity-restore
+    volumes:
+      - ../unity/ProjectSettings:/unity/ProjectSettings:ro
+      - ../unity/Assets/NuGet.config:/unity/Assets/NuGet.config:ro
+      - ../unity/Assets/packages.config:/unity/Assets/packages.config:ro
+      - ../unity/Assets/Packages:/unity/Assets/Packages
+
   db:
     image: postgres:16.2
     container_name: handzone-db
@@ -34,6 +42,8 @@ services:
       dockerfile: server/Dockerfile.local
     container_name: handzone
     depends_on:
+      unity-restore:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       ursim:

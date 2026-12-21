@@ -42,3 +42,4 @@
 *.woff2 filter=lfs diff=lfs merge=lfs -text
 # Note: Unity .unity, .prefab, .asset, .anim, and .meta are YAML here; keep out of LFS for diffs.
 *.anim filter=lfs diff=lfs merge=lfs -text
+/server/unity-restore/restore.sh text eol=lf

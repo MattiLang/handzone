@@ -8,13 +8,12 @@
       "hash": "a7c6b49a0141a5bff9b1983e38137522ef61977d"
     },
     "com.handzone.schema": {
-      "version": "https://github.com/newmedia-centre/handzone.git?path=schema/unity/com.handzone.schema#dev",
+      "version": "file:../../schema/unity/com.handzone.schema",
       "depth": 0,
-      "source": "git",
+      "source": "local",
       "dependencies": {
         "com.unity.nuget.newtonsoft-json": "3.2.1"
-      },
-      "hash": "b4bc258930d80295d9e44b394129cddad5b70118"
+      }
     },
     "com.meta.xr.simulator": {
       "version": "81.0.0",

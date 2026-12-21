@@ -60,34 +60,49 @@ https://github.com/user-attachments/assets/c3ff9a0e-e38f-41bb-8241-057fa040d8e5
   ![Teacher Logs](https://github.com/newmedia-centre/handzone/blob/main/recordings/teacher-logs.gif)
 
 ## Prerequisites
-Before you begin, ensure you have met the following requirements:
-- **[Git](https://git-scm.com/downloads)**: Required to clone the repository.
-- **[Docker](https://www.docker.com/)**: For containerized deployment.
-- **[Unity Editor (2022.3 or later)](https://unity.com/download)**: For running the VR application.
-- **[Rhino 7 / Grasshopper](https://www.rhino3d.com/download/)**: For running the Grasshopper plugin.
-- **[Robots Plugin](https://github.com/visose/Robots)**: For running robots programs inside Grasshopper.
+
+Install [Git](https://git-scm.com/downloads) with [Git LFS](https://git-lfs.com/),
+[Docker Desktop](https://www.docker.com/) with Linux containers, and
+[Unity Editor 6000.5.10f1](https://unity.com/download). For VR, use a compatible
+headset or Meta XR Simulator on Windows. Internet access is required on first launch.
 
 ## Getting Started
 
-### 1. Clone the Repository
-Clone the project repository to your local machine:
-```bash
+### 1. Clone the full repository
+
+```sh
+git lfs install
 git clone https://github.com/newmedia-centre/handzone.git
+cd handzone/server
 ```
 
-### 2. Set Up HANDZONe Server
-Follow the instructions in the [server/README](server/README.md) to set up the server.
+Keep the server, Unity project and shared schema together in this checkout.
 
-### 3. Set Up HANDZONe Virtual Reality Application
-Follow the instructions in the [handzone/README](unity/README.md) to set up the VR application.
+### 2. Configure and start the local stack
 
-### 4. Set Up HANDZONe Grasshopper Plugin
-Follow the instructions in the [grasshopper/README](grasshopper/README.md) to set up the Grasshopper plugin.
+Copy `.env_template` to `.env` in the server directory. Uncomment
+`COMPOSE_FILE=compose.local.yaml`, set the database user and URL-safe password,
+and fill in the SURFconext test client ID and secret. Set `ADMIN_EMAILS` to the
+email returned by SURFconext for the first admin. Keep credentials out of Git.
+See [local server setup](server/README.md#local-unity-and-ursim) for the OAuth callback.
 
-### 5. Access the Application
-- Once the containers are running, you can access the HANDZONe server at `http://localhost:3000`.
-- Start the Unity VR application and connect to your IP of your machine running the server.
-Load the Grasshopper plugin to run programs inside Grasshopper and upload meshes to the VR session.
+```sh
+docker compose up -d
+```
+
+Wait for the command to finish before opening Unity. Compose restores the Unity
+NuGet packages, starts PostgreSQL and the UR5 simulator, and runs the server
+with database migrations. Sign in at [Handzone](http://localhost:3000).
+
+### 3. Open Unity and pair
+
+Open the `unity` folder in Unity Hub and wait for the first import to finish.
+Unity imports XR Interaction Toolkit Starter Assets automatically. Open
+`Assets/Scenes/MainMenu.unity`, press Play, select Login and enter the displayed
+PIN in the web app. For the local URSim robot, select **Real Robot** and `robot-1`.
+
+See the [Unity guide](unity/README.md) for troubleshooting and remote servers.
+[Grasshopper](grasshopper/README.md) is optional and requires Rhino and the Robots plugin.
 
 ## Contributing
 We welcome contributions to the HANDZONe project! If you would like to contribute, please follow these steps:

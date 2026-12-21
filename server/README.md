@@ -27,7 +27,10 @@ can be separated by commas. Use the same database credentials on subsequent star
 docker compose up -d
 ```
 
-This starts PostgreSQL, a UR5 in URSim, and the server with automatic Prisma migrations.
+Run Compose before opening Unity. The `unity-restore` service restores NuGet packages
+into `../unity/Assets/Packages` and exits with code 0 on success. The app waits for
+this step. Keep Docker Desktop file sharing enabled for the full checkout.
+The stack includes PostgreSQL, a UR5 in URSim, and automatic Prisma migrations.
 Open [Handzone](http://localhost:3000) or [URSim](http://127.0.0.1:6080/vnc.html?autoconnect=true).
 The OAuth client must allow `http://localhost:3000/api/auth/oauth/callback`.
 Port 3000 must be free. Use the **Real Robot** option in Unity for `robot-1`.
