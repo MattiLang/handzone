@@ -1,0 +1,13 @@
+FROM node:20-bookworm-slim
+WORKDIR /app/server
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY server/package*.json ./
+COPY server/prisma ./prisma
+RUN npm ci --no-audit --no-fund && ./node_modules/.bin/prisma generate
+COPY server/ ./
+COPY schema/ /app/schema/
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN cp .env_template .env && npm run build && rm .env && mv dist dist-build && mv dist-build/server dist
+ENV NODE_ENV=production
+USER node
+CMD ["sh", "-c", "mkdir -p /tmp/handzone-logs && npm run deploy"]

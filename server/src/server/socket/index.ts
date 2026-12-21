@@ -157,6 +157,7 @@ export const init = () => {
 
 		// spawn virtual robot
 		socket.on('virtual', async (type, callback) => {
+			if (!docker.enabled) return callback(false, 'Virtual robots are disabled')
 			logger.info('Virtual robot requested', { user: socket.data.user })
 
 			// try to spawn a virtual robot

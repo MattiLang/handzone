@@ -35,12 +35,13 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 	_semaphore: Sema
 	_slotMachine: Set<number>
 
+	readonly enabled = env.DOCKER.MAX_VIRTUAL > 0
+
 	constructor() {
 		// initialize the EventEmitter
 		super()
 
 		// create the dockerode instance
-		logger.info('Connecting to docker...')
 
 		// Prefer unix socket if available; fall back to configured options
 		const hasSocket = existsSync('/var/run/docker.sock')
@@ -52,6 +53,9 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 		this.containers = new Map()
 		this._semaphore = new Sema(env.DOCKER.MAX_VIRTUAL)
 		this._slotMachine = new Set([...Array(env.DOCKER.MAX_VIRTUAL).keys()].map(x => x + 1))
+
+		if (!this.enabled) return
+		logger.info('Connecting to docker...')
 
 		// drain the semaphore until docker is available
 		this._semaphore.drain()

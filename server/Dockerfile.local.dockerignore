@@ -1,0 +1,12 @@
+**
+!schema/src/**
+!server/package*.json
+!server/prisma/**
+!server/src/**
+!server/public/**
+!server/.env_template
+!server/config.json
+!server/*.mjs
+!server/*.cjs
+!server/*.ts
+!server/tsconfig*.json
