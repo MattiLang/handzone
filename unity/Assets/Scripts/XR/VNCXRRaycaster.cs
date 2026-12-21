@@ -22,78 +22,96 @@
 using Schema.Socket.Unity;
 using UnityEngine;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using UnityEngine.XR.Interaction.Toolkit.Interactors.Casters;
 
 #endregion
 
 namespace VNCScreen
 {
-    /// <summary>
-    /// Represents a component that acts as a mouse cursor to the VncScreen using the XRTK interactor.
-    /// This component should be attached to a small sphere or any other object.
-    /// </summary>
+    /// <summary>Routes the local XR rig's UI trigger to the pendant's VNC framebuffer.</summary>
+    [RequireComponent(typeof(VNCScreen), typeof(MeshCollider))]
     public class VNCXRRaycaster : MonoBehaviour
     {
+        private VNCScreen _screen;
+        private MeshCollider _surface;
+        private NearFarInteractor[] _hands;
+        private NearFarInteractor _pointer;
         private Vector2 _textureCoord;
-        private XRRayInteractor _xrRayInteractor;
-        private bool _isHitting;
+        private bool _pressed;
 
-        public Vector2D TextureCoord
+        public Vector2D TextureCoord => new Vector2D { X = _textureCoord.x, Y = _textureCoord.y };
+        public bool IsHitting => _pointer;
+
+        private void Start()
         {
-            get
-            {
-                var vector2D = new Vector2D
-                {
-                    X = _textureCoord.x,
-                    Y = _textureCoord.y
-                };
-                return vector2D;
-            }
+            _screen = GetComponent<VNCScreen>();
+            _surface = GetComponent<MeshCollider>();
+            _hands = FindObjectsByType<NearFarInteractor>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         }
 
-        public bool IsHitting => _isHitting;
-
-        /// <summary>
-        /// The Awake method is called when the script instance is being loaded.
-        /// It initializes the XRRayInteractor component.
-        /// </summary>
-        private void Awake()
+        private void LateUpdate()
         {
-            _xrRayInteractor = GetComponent<XRRayInteractor>();
-            _textureCoord = new Vector2();
-        }
-
-        /// <summary>
-        /// The Update method is called every frame, if the MonoBehaviour is enabled.
-        /// It checks if the XRRayInteractor is null and if it's not, it tries to get the current raycast.
-        /// If the raycast hits a VNCScreen, it updates the mouse position and click status on the VNCScreen.
-        /// </summary>
-        private void Update()
-        {
-            if (_xrRayInteractor is null)
+            var session = SessionClient.Instance;
+            if (!_screen.IsConnected || !session || string.IsNullOrEmpty(session.ClientId) ||
+                !session.IsConnected || session.PendantOwner != session.ClientId)
             {
-                Debug.Log("XRRayInteractor is null. Make sure to have a XRRayInteractor assigned to this component.");
+                Release();
                 return;
             }
 
-            if (_xrRayInteractor.TryGetCurrentRaycast(out var raycastHit, out _, out _, out _, out _))
+            UpdatePointer();
+        }
+
+        private void UpdatePointer()
+        {
+            NearFarInteractor next = null;
+            var uv = Vector2.zero;
+            bool pressed = false;
+            foreach (var hand in _hands)
             {
-                if (!raycastHit.HasValue || !raycastHit.Value.collider) return;
+                // Capture a drag until this hand releases or leaves the screen.
+                if (!hand || !hand.isActiveAndEnabled || !hand.enableFarCasting || (_pressed && hand != _pointer))
+                    continue;
 
-                raycastHit.Value.collider.TryGetComponent<VNCScreen>(out var vnc);
-                if (vnc)
-                {
-                    // Check if user has permission to control the robot
-                    if (SessionClient.Instance?.PendantOwner != SessionClient.Instance?.ClientId) return;
+                if (hand.farInteractionCaster is not CurveInteractionCaster caster) continue;
+                var origin = hand.curveOrigin;
+                // The rig excludes the VNC layer and the pendant's grab collider covers the screen.
+                var ray = new Ray(origin.position, origin.forward);
+                if (!_surface.Raycast(ray, out var hit, caster.castDistance)) continue;
+                if (Physics.Raycast(ray, out var front, hit.distance, Physics.DefaultRaycastLayers,
+                        QueryTriggerInteraction.Ignore) && !transform.IsChildOf(front.collider.transform))
+                    continue;
+                if (hand.TryGetCurrentUIRaycastResult(out var ui) && ui.distance <= hit.distance)
+                    continue;
 
-                    _isHitting = true;
-                    _textureCoord = raycastHit.Value.textureCoord;
-                    vnc.UpdateMouse(_textureCoord, _xrRayInteractor.isSelectActive);
-                }
-                else // If the raycast hits something that is not a VNCScreen, set the isHitting to false
-                {
-                    _isHitting = false;
-                }
+                bool down = hand.uiPressInput.ReadIsPerformed();
+                if (next && hand != _pointer && !down) continue;
+                next = hand;
+                uv = hit.textureCoord;
+                pressed = down;
+                if (down) break;
             }
+
+            if (!next)
+            {
+                Release();
+                return;
+            }
+
+            _pointer = next;
+            _textureCoord = uv;
+            _pressed = pressed;
+            _screen.UpdateMouse(uv, _pressed);
+        }
+
+        private void OnDisable() => Release();
+
+        private void Release()
+        {
+            if (_pressed && _screen && _screen.IsConnected)
+                _screen.UpdateMouse(_textureCoord, false);
+            _pressed = false;
+            _pointer = null;
         }
     }
 }
