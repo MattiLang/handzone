@@ -16,6 +16,7 @@
                 <ui:VisualElement name="LoginButtons" style="flex-grow: 1; align-self: stretch; justify-content: flex-end; flex-direction: column; align-items: stretch; flex-wrap: nowrap;">
                     <ui:Button text="Server" parse-escape-sequences="true" display-tooltip-when-elided="true" name="ServerButton" class="button button-secondary" style="font-size: 20px; padding-top: 6px; padding-bottom: 6px; margin-top: 4px; margin-bottom: 4px;" />
                     <ui:Button text="Open login page" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OpenLoginPageButton" class="button button-secondary" style="display: none;" />
+                    <ui:Button text="Cancel" parse-escape-sequences="true" display-tooltip-when-elided="true" name="CancelLoginButton" class="button button-secondary" style="display: none;" />
                     <ui:Button text="Login" parse-escape-sequences="true" display-tooltip-when-elided="true" name="LoginButton" class="button" />
                     <ui:Button text="Options" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OptionsButton" class="button button-secondary" style="display: none;" />
                     <ui:Button text="Quit" parse-escape-sequences="true" display-tooltip-when-elided="true" name="QuitButton" class="button button-secondary" />

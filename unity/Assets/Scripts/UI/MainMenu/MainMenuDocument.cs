@@ -52,6 +52,11 @@ public class MainMenuDocument : MonoBehaviour
     private Button _changeLabButton;
     private Button _optionsButton;
     private Button _quitButton;
+    private Button _logoutButton;
+    private Button _leaveButton;
+    private Button _closeButton;
+    private VisualElement _sandboxLabel;
+    private VisualElement _sandboxButtons;
 
     private bool _joining;
 
@@ -86,6 +91,11 @@ public class MainMenuDocument : MonoBehaviour
         _changeLabButton = root.Q<Button>("ChangeLabButton");
         _optionsButton = root.Q<Button>("OptionsButton");
         _quitButton = root.Q<Button>("QuitButton");
+        _logoutButton = root.Q<Button>("LogoutButton");
+        _leaveButton = root.Q<Button>("LeaveButton");
+        _closeButton = root.Q<Button>("CloseButton");
+        _sandboxLabel = root.Q<VisualElement>("SandboxSession");
+        _sandboxButtons = root.Q<VisualElement>("SandboxButtons");
 
         if (_tutorialButton == null || _exercisesButton == null || _virtualRobotButton == null ||
             _realRobotButton == null || _optionsButton == null || _quitButton == null ||
@@ -109,6 +119,9 @@ public class MainMenuDocument : MonoBehaviour
         _realRobotButton.clicked += OnRealRobotButtonClicked;
         _changeLabButton.clicked += OnChangeLabButtonClicked;
         _quitButton.clicked += OnQuitButtonClicked;
+        _logoutButton.clicked += OnLogoutButtonClicked;
+        _leaveButton.clicked += OnLeaveButtonClicked;
+        _closeButton.clicked += OnCloseButtonClicked;
 
         Refresh();
     }
@@ -122,6 +135,9 @@ public class MainMenuDocument : MonoBehaviour
         _realRobotButton.clicked -= OnRealRobotButtonClicked;
         if (_changeLabButton != null) _changeLabButton.clicked -= OnChangeLabButtonClicked;
         _quitButton.clicked -= OnQuitButtonClicked;
+        _logoutButton.clicked -= OnLogoutButtonClicked;
+        _leaveButton.clicked -= OnLeaveButtonClicked;
+        _closeButton.clicked -= OnCloseButtonClicked;
     }
 
     private List<LabDefinition> Labs => labCatalog != null ? labCatalog.Labs.ToList() : new List<LabDefinition>();
@@ -145,6 +161,24 @@ public class MainMenuDocument : MonoBehaviour
         _changeLabButton.style.display = !choosing && labs.Count > 1 ? DisplayStyle.Flex : DisplayStyle.None;
         _title.text = choosing ? "Choose a lab" : lab != null ? lab.displayName : "Main Menu";
         SetStatus(null);
+
+        // During a robot session the menu only offers to go on, leave the robot or quit.
+        var session = client != null ? client.Session : null;
+        Show(_leaveButton, session != null);
+        Show(_closeButton, session != null);
+        Show(_logoutButton, session == null);
+        Show(_sandboxLabel, session == null);
+        Show(_sandboxButtons, session == null);
+        if (session != null)
+        {
+            _labPanel.style.display = DisplayStyle.None;
+            _menuPanel.style.display = DisplayStyle.Flex;
+            Show(_changeLabButton, false);
+            Show(_trainingLabel, false);
+            Show(_trainingButtons, false);
+            SetStatus($"You are working with {session.Robot?.Name}.");
+            return;
+        }
 
         if (choosing)
         {
@@ -207,6 +241,21 @@ public class MainMenuDocument : MonoBehaviour
     {
         GlobalClient.Instance.SelectLab(null);
         Refresh();
+    }
+
+    private void OnLogoutButtonClicked()
+    {
+        GlobalClient.Instance.Logout();
+    }
+
+    private void OnLeaveButtonClicked()
+    {
+        MenuController.Instance.LeaveSession();
+    }
+
+    private void OnCloseButtonClicked()
+    {
+        MenuController.Instance.HideMenu();
     }
 
     /// <summary>

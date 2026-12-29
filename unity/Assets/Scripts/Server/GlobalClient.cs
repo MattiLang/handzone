@@ -146,6 +146,47 @@ public class GlobalClient : MonoBehaviour
     }
 
     /// <summary>
+    /// Stops a login that waits for its PIN, or logs out: closes the connection and shows the login menu again
+    /// (through <see cref="OnDisconnected"/>).
+    /// </summary>
+    public void Logout()
+    {
+        var client = _client;
+        _client = null; // its events and retries are ignored from here on
+        isConnected = false;
+        Session = null;
+        Sessions = null;
+        SelectLab(null);
+        if (client != null) _ = Close(client);
+        OnDisconnected?.Invoke();
+    }
+
+    private static async Task Close(SocketIOClient.SocketIO client)
+    {
+        try
+        {
+            await client.DisconnectAsync();
+            client.Dispose();
+        }
+        catch (Exception e)
+        {
+            Debug.Log($"[Server] Closing the connection: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Leaves the robot session for the main menu, still logged in. Unloading the Session scene closes its connection;
+    /// the server then stops the robot if this user was controlling it, and removes a virtual robot nobody uses.
+    /// </summary>
+    public void LeaveSession()
+    {
+        if (Session == null) return;
+        Debug.Log($"[Session] Leaving {Session.Robot?.Name}");
+        Session = null;
+        StartCoroutine(LoadSceneCoroutine("Scenes/MainMenu"));
+    }
+
+    /// <summary>
     /// Generates a secure signature to identify the authentication flow.
     /// </summary>
     /// <returns>A base64 encoded string representing the generated signature.</returns>
@@ -206,7 +247,7 @@ public class GlobalClient : MonoBehaviour
     /// <param name="pinInput">The PIN used for secure connection.</param>
     public async Task TryConnectToGlobalServer(string pin)
     {
-        _client = new SocketIOClient.SocketIO(url, new SocketIOOptions
+        var client = new SocketIOClient.SocketIO(url, new SocketIOOptions
         {
             Auth = new
             {
@@ -215,6 +256,7 @@ public class GlobalClient : MonoBehaviour
             }
         });
 
+        _client = client;
         _client.Serializer = new NewtonsoftJsonSerializer(new JsonSerializerSettings
         {
             PreserveReferencesHandling = PreserveReferencesHandling.Objects
@@ -227,6 +269,7 @@ public class GlobalClient : MonoBehaviour
         {
             UnityMainThreadDispatcher.Instance().Enqueue(() =>
             {
+                if (_client != client) return; // cancelled or logged out meanwhile
                 isConnected = true;
                 Debug.Log("Connected to global server");
                 OnConnected?.Invoke();
@@ -237,6 +280,7 @@ public class GlobalClient : MonoBehaviour
         {
             UnityMainThreadDispatcher.Instance().Enqueue(() =>
             {
+                if (_client != client) return;
                 isConnected = false;
                 Debug.Log("Disconnected from global server");
                 OnDisconnected?.Invoke();
@@ -245,12 +289,14 @@ public class GlobalClient : MonoBehaviour
 
         _client.OnError += (_, s) =>
         {
+            if (_client != client) return;
+
             // check if more time is needed
             if (s == "Pin not claimed")
             {
                 Console.WriteLine("Pin not claimed, waiting and retrying...");
                 Thread.Sleep(1000);
-                _client.ConnectAsync();
+                if (_client == client) client.ConnectAsync();
             }
             else
             {
@@ -279,7 +325,7 @@ public class GlobalClient : MonoBehaviour
             });
         });
 
-        await _client.ConnectAsync();
+        await client.ConnectAsync();
     }
 
     /// <summary>

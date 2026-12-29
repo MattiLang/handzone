@@ -45,6 +45,7 @@ public class LoginMenuDocument : MonoBehaviour
     private VisualElement _serverPanel;
     private VisualElement _serverList;
     private Button _serverButton;
+    private Button _cancelLoginButton;
     private Button _useServerButton;
     private Button _serverBackButton;
     private TextField _serverField;
@@ -86,18 +87,39 @@ public class LoginMenuDocument : MonoBehaviour
         _serverPanel = root.Q<VisualElement>("ServerPanel");
         _serverList = root.Q<VisualElement>("ServerList");
         _serverButton = root.Q<Button>("ServerButton");
+        _cancelLoginButton = root.Q<Button>("CancelLoginButton");
         _useServerButton = root.Q<Button>("UseServerButton");
         _serverBackButton = root.Q<Button>("ServerBackButton");
         _serverField = root.Q<TextField>("ServerField");
         _serverError = root.Q<Label>("ServerError");
 
         _serverButton.clicked += OnServerButtonClicked;
+        _cancelLoginButton.clicked += OnCancelLoginButtonClicked;
         _useServerButton.clicked += OnUseServerButtonClicked;
         _serverBackButton.clicked += ShowLogin;
         BuildServerList();
         ShowLogin();
+        ResetLogin();
+    }
+
+    private void ResetLogin()
+    {
+        _pinLabel.text = "";
+        Show(_pinDescription, false);
+        Show(_openLoginPageButton, false);
+        Show(_cancelLoginButton, false);
+        Show(_loginButton, true);
         _loginButton.SetEnabled(true);
         Show(_serverButton, true);
+    }
+
+    /// <summary>
+    /// Drops the PIN and goes back to the start, for example to choose another server.
+    /// </summary>
+    private void OnCancelLoginButtonClicked()
+    {
+        GlobalClient.Instance.Logout();
+        ResetLogin();
     }
 
     private static void Show(VisualElement element, bool visible) =>
@@ -201,6 +223,8 @@ public class LoginMenuDocument : MonoBehaviour
         _pinLabel.text = "Pin: " + pin;
         _pinDescription.style.display = DisplayStyle.Flex;
         _openLoginPageButton.style.display = DisplayStyle.Flex;
+        Show(_loginButton, false);
+        Show(_cancelLoginButton, true);
 
         try
         {
@@ -208,6 +232,7 @@ public class LoginMenuDocument : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (_pinLabel.text != "Pin: " + pin) return; // cancelled meanwhile
             Debug.LogError($"An error occurred: {ex.Message}");
             _pinLabel.text = $"An error occurred: {ex.Message}";
         }
@@ -242,6 +267,7 @@ public class LoginMenuDocument : MonoBehaviour
         _loginButton.clicked -= OnLoginButtonClicked;
         _openLoginPageButton.clicked -= OnOpenLoginPageButtonClicked;
         _serverButton.clicked -= OnServerButtonClicked;
+        _cancelLoginButton.clicked -= OnCancelLoginButtonClicked;
         _useServerButton.clicked -= OnUseServerButtonClicked;
         _serverBackButton.clicked -= ShowLogin;
         _quitButton.clicked -= OnQuitButtonClicked;

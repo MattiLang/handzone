@@ -211,7 +211,56 @@ public class MenuController : MonoBehaviour
     /// </summary>
     public void QuitGame()
     {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false; // Application.Quit does nothing in the Editor
+#else
         Application.Quit();
+#endif
+    }
+
+    private static bool InSession => GlobalClient.Instance != null && GlobalClient.Instance.Session != null;
+
+    /// <summary>
+    /// Escape (without a headset): one step back in the menus; during a robot session it opens and closes the menu.
+    /// </summary>
+    private void Update()
+    {
+        var keyboard = Keyboard.current;
+        if (keyboard == null || !keyboard.escapeKey.wasPressedThisFrame) return;
+        if (UnityEngine.XR.XRSettings.isDeviceActive) return;
+
+        if (InSession)
+            ToggleMenu();
+        else if (_isMenuOpen && _currentMenu is MenuName.VirtualRobot or MenuName.RealRobot or MenuName.Tutorial
+                     or MenuName.Exercises)
+            ChangeMenu(MenuName.Main, false);
+    }
+
+    /// <summary>
+    /// Leaves the robot session and shows the main menu, back at its place in the MainMenu scene.
+    /// </summary>
+    public void LeaveSession()
+    {
+        GlobalClient.Instance.LeaveSession();
+        if (_homePosition.HasValue) transform.position = _homePosition.Value;
+        _homePosition = null;
+        HideMenu(); // so the main menu rebuilds its choices when it is shown again
+        ChangeMenu(MenuName.Main, false);
+    }
+
+    private Vector3? _homePosition;
+
+    /// <summary>
+    /// The menus stand still at their place in the MainMenu scene; in a session they come to the user.
+    /// </summary>
+    private void PlaceInFrontOfUser(Transform menu, float distance = 1.2f)
+    {
+        var viewer = Camera.main;
+        if (viewer == null || menu == null) return;
+        _homePosition ??= transform.position;
+        var ahead = Vector3.ProjectOnPlane(viewer.transform.forward, Vector3.up).normalized;
+        if (ahead == Vector3.zero) return;
+        transform.position += viewer.transform.position + ahead * distance - menu.position;
     }
 
     /// <summary>
@@ -283,6 +332,13 @@ public class MenuController : MonoBehaviour
     /// </summary>
     public void ShowMenu()
     {
+        if (InSession)
+        {
+            if (mainMenu) PlaceInFrontOfUser(mainMenu.transform);
+            ChangeMenu(MenuName.Main, false);
+            return;
+        }
+
         ChangeMenu(_previousMenu, false);
     }
 

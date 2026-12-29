@@ -113,7 +113,7 @@ namespace PimDeWitte.UnityMainThreadDispatcher {
 		}
 
 		void OnDestroy() {
-				_instance = null;
+			if (_instance == this) _instance = null; // a second one, in another scene, must not clear it
 		}
 
 
