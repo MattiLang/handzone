@@ -72,12 +72,13 @@ public class NameplateUI : MonoBehaviour
     /// </summary>
     private void Update()
     {
-        if (_isShowing == false && Target == null && lineRenderer == null && tmp == null)
-            return;
+        // A nameplate without a target (e.g. one placed in the Tutorial scene) has nothing to follow.
+        var viewer = Camera.main;
+        if (Target == null || lineRenderer == null || viewer == null) return;
 
         var localPosition = Target.transform.TransformPoint(OffsetEnd);
         transform.position = localPosition;
-        transform.rotation = Quaternion.LookRotation(transform.position - Camera.main.transform.position);
+        transform.rotation = Quaternion.LookRotation(transform.position - viewer.transform.position);
 
         var targetCenter = Target.GetComponent<Collider>().bounds.center;
         lineRenderer.SetPosition(0, targetCenter + OffsetStart);

@@ -1,0 +1,53 @@
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+
+/// <summary>
+/// Builds HANDZONe as a Windows app: menu HANDZONe → Build Desktop App (test). Uses the scenes enabled in the build
+/// settings and writes to unity/Builds (git-ignored). Sets the player to a normal, resizable window, so the web login
+/// can be used next to it; Alt+Enter switches to full screen and back.
+/// </summary>
+public static class HandzoneBuild
+{
+    private const string OutputFolder = "Builds/HANDZONe-desktop";
+
+    [MenuItem("HANDZONe/Build Desktop App (test)")]
+    public static void BuildDesktopApp()
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+        {
+            Debug.LogWarning("[HANDZONe build] Stop Play mode first.");
+            return;
+        }
+
+        PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+        PlayerSettings.resizableWindow = true;
+        PlayerSettings.allowFullscreenSwitch = true;
+        PlayerSettings.defaultIsNativeResolution = false;
+        PlayerSettings.defaultScreenWidth = 1600;
+        PlayerSettings.defaultScreenHeight = 900;
+
+        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
+            locationPathName = Path.Combine(OutputFolder, "HANDZONe.exe"),
+            targetGroup = BuildTargetGroup.Standalone,
+            target = BuildTarget.StandaloneWindows64,
+            options = BuildOptions.None
+        });
+
+        var summary = report.summary;
+        var message = $"[HANDZONe build] {summary.result}: {summary.totalErrors} errors, " +
+                      $"{summary.totalSize / (1024 * 1024)} MB, {summary.totalTime:hh\\:mm\\:ss}, {summary.outputPath}";
+        if (summary.result != BuildResult.Succeeded)
+        {
+            Debug.LogError(message);
+            return;
+        }
+
+        Debug.Log(message);
+        if (!Application.isBatchMode) EditorUtility.RevealInFinder(summary.outputPath);
+    }
+}

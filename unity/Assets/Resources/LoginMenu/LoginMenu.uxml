@@ -14,6 +14,7 @@
                     <ui:Label tabindex="-1" text="Enter received pin on the webportal to login" parse-escape-sequences="true" display-tooltip-when-elided="true" name="PinDescription" class="text" style="font-size: 14px; -unity-font: url(&quot;project://database/Assets/Fonts/Roboto/Roboto-Light.ttf?fileID=12800000&amp;guid=9c80a8fcde152064584fb7bc6ba9a8b0&amp;type=3#Roboto-Light&quot;); color: rgb(126, 126, 126); padding-top: 2px; display: flex; visibility: visible;" />
                 </ui:VisualElement>
                 <ui:VisualElement name="VisualElement" style="flex-grow: 1; align-self: stretch; justify-content: flex-end; flex-direction: column; align-items: stretch; flex-wrap: nowrap;">
+                    <ui:Button text="Open login page" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OpenLoginPageButton" class="button button-secondary" style="display: none;" />
                     <ui:Button text="Login" parse-escape-sequences="true" display-tooltip-when-elided="true" name="LoginButton" class="button" />
                     <ui:Button text="Options" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OptionsButton" class="button button-secondary" style="display: none;" />
                     <ui:Button text="Quit" parse-escape-sequences="true" display-tooltip-when-elided="true" name="QuitButton" class="button button-secondary" />

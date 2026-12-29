@@ -33,6 +33,7 @@ public class LoginMenuDocument : MonoBehaviour
     public UIDocument loginMenuDocument;
 
     private Button _loginButton;
+    private Button _openLoginPageButton;
     private Button _optionsButton;
     private Button _quitButton;
     private Label _pinLabel;
@@ -54,12 +55,15 @@ public class LoginMenuDocument : MonoBehaviour
     private void OnEnable()
     {
         _loginButton = loginMenuDocument.rootVisualElement.Q<Button>("LoginButton");
+        _openLoginPageButton = loginMenuDocument.rootVisualElement.Q<Button>("OpenLoginPageButton");
         _optionsButton = loginMenuDocument.rootVisualElement.Q<Button>("OptionsButton");
         _quitButton = loginMenuDocument.rootVisualElement.Q<Button>("QuitButton");
         _pinLabel = loginMenuDocument.rootVisualElement.Q<Label>("PinLabel");
         _pinDescription = loginMenuDocument.rootVisualElement.Q<VisualElement>("PinDescription");
 
         _loginButton.clicked += OnLoginButtonClicked;
+        _openLoginPageButton.clicked += OnOpenLoginPageButtonClicked;
+        _openLoginPageButton.style.display = DisplayStyle.None;
         _quitButton.clicked += OnQuitButtonClicked;
         _pinLabel.text = "";
         _pinDescription.style.display = DisplayStyle.None;
@@ -82,6 +86,7 @@ public class LoginMenuDocument : MonoBehaviour
 
         _pinLabel.text = "Pin: " + pin;
         _pinDescription.style.display = DisplayStyle.Flex;
+        _openLoginPageButton.style.display = DisplayStyle.Flex;
 
         try
         {
@@ -92,6 +97,17 @@ public class LoginMenuDocument : MonoBehaviour
             Debug.LogError($"An error occurred: {ex.Message}");
             _pinLabel.text = $"An error occurred: {ex.Message}";
         }
+    }
+
+    /// <summary>
+    /// Opens the server's web page, where the user signs in and enters the PIN, in the default browser.
+    /// </summary>
+    private void OnOpenLoginPageButtonClicked()
+    {
+        var page = new UriBuilder(GlobalClient.Instance.url);
+        // The web login returns to localhost, so it must also start there and not at 127.0.0.1.
+        if (page.Host == "127.0.0.1") page.Host = "localhost";
+        Application.OpenURL(page.Uri.ToString());
     }
 
     /// <summary>
@@ -110,6 +126,7 @@ public class LoginMenuDocument : MonoBehaviour
     private void OnDisable()
     {
         _loginButton.clicked -= OnLoginButtonClicked;
+        _openLoginPageButton.clicked -= OnOpenLoginPageButtonClicked;
         _quitButton.clicked -= OnQuitButtonClicked;
         _pinLabel.text = "";
     }
