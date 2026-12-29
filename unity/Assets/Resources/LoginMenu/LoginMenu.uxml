@@ -4,7 +4,7 @@
         <ui:VisualElement name="Navigation" class="navigation" style="flex-basis: 100%;">
             <ui:VisualElement name="NavContent" class="container text header" style="flex-grow: 1; flex-shrink: 0; flex-direction: column; flex-basis: auto;">
                 <ui:Label tabindex="-1" text="HANDZONe" parse-escape-sequences="true" display-tooltip-when-elided="true" name="Title" class="text-header text-color" />
-                <ui:VisualElement name="Divider" style="flex-grow: 0; background-color: rgb(225, 225, 225); height: 2px; margin-top: 0; margin-bottom: 38px; margin-left: 8px; margin-right: 14px;" />
+                <ui:VisualElement name="Divider" style="flex-grow: 0; background-color: rgb(225, 225, 225); height: 2px; margin-top: 0; margin-bottom: 16px; margin-left: 8px; margin-right: 14px;" />
                 <ui:Label tabindex="-1" text="Login to use the application" parse-escape-sequences="true" display-tooltip-when-elided="true" name="SectionDescription" class="text-color text" style="font-size: 28px; white-space: normal; -unity-font: url(&quot;project://database/Assets/Fonts/Roboto/Roboto-Light.ttf?fileID=12800000&amp;guid=9c80a8fcde152064584fb7bc6ba9a8b0&amp;type=3#Roboto-Light&quot;); margin-left: 8px;" />
                 <ui:VisualElement name="PinBox" style="flex-grow: 0; flex-direction: column; align-items: flex-start; justify-content: flex-start; margin-left: 8px; background-color: rgb(225, 225, 225); border-left-color: rgb(207, 207, 207); border-right-color: rgb(207, 207, 207); border-top-color: rgb(207, 207, 207); border-bottom-color: rgb(207, 207, 207); border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px; border-top-left-radius: 8px; border-top-right-radius: 8px; border-bottom-right-radius: 8px; border-bottom-left-radius: 8px; padding-top: 14px; padding-right: 18px; padding-bottom: 14px; padding-left: 18px; margin-top: 8px; margin-right: 13px; margin-bottom: 8px;">
                     <ui:VisualElement name="PinGroup" style="flex-grow: 1; flex-direction: row;">
@@ -15,11 +15,11 @@
                 </ui:VisualElement>
                 <ui:VisualElement name="LoginButtons" style="flex-grow: 1; align-self: stretch; justify-content: flex-end; flex-direction: column; align-items: stretch; flex-wrap: nowrap;">
                     <ui:Button text="Server" parse-escape-sequences="true" display-tooltip-when-elided="true" name="ServerButton" class="button button-secondary" style="font-size: 20px; padding-top: 6px; padding-bottom: 6px; margin-top: 4px; margin-bottom: 4px;" />
-                    <ui:Button text="Open login page" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OpenLoginPageButton" class="button button-secondary" style="display: none;" />
-                    <ui:Button text="Cancel" parse-escape-sequences="true" display-tooltip-when-elided="true" name="CancelLoginButton" class="button button-secondary" style="display: none;" />
-                    <ui:Button text="Login" parse-escape-sequences="true" display-tooltip-when-elided="true" name="LoginButton" class="button" />
+                    <ui:Button text="Open login page" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OpenLoginPageButton" class="button button-secondary" style="font-size: 26px; padding-top: 11px; padding-bottom: 11px; margin-top: 5px; margin-bottom: 5px; display: none;" />
+                    <ui:Button text="Cancel" parse-escape-sequences="true" display-tooltip-when-elided="true" name="CancelLoginButton" class="button button-secondary" style="font-size: 26px; padding-top: 11px; padding-bottom: 11px; margin-top: 5px; margin-bottom: 5px; display: none;" />
+                    <ui:Button text="Login" parse-escape-sequences="true" display-tooltip-when-elided="true" name="LoginButton" class="button" style="font-size: 26px; padding-top: 11px; padding-bottom: 11px; margin-top: 5px; margin-bottom: 5px;" />
                     <ui:Button text="Options" parse-escape-sequences="true" display-tooltip-when-elided="true" name="OptionsButton" class="button button-secondary" style="display: none;" />
-                    <ui:Button text="Quit" parse-escape-sequences="true" display-tooltip-when-elided="true" name="QuitButton" class="button button-secondary" />
+                    <ui:Button text="Quit" parse-escape-sequences="true" display-tooltip-when-elided="true" name="QuitButton" class="button button-secondary" style="font-size: 26px; padding-top: 11px; padding-bottom: 11px; margin-top: 5px; margin-bottom: 5px;" />
                 </ui:VisualElement>
                 <ui:VisualElement name="ServerPanel" style="flex-grow: 1; align-self: stretch; flex-direction: column; align-items: stretch; display: none;">
                     <ui:VisualElement name="ServerList" style="flex-shrink: 0;" />
