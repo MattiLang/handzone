@@ -13,6 +13,20 @@ public static class HandzoneBuild
 {
     private const string OutputFolder = "Builds/HANDZONe-desktop";
 
+    private const string SimulatorMenu = "HANDZONe/Use XR Simulator Keys (developers)";
+
+    /// <summary>Play mode with the XR Interaction Simulator instead of the desktop controls, to try hands and grabbing.</summary>
+    [MenuItem(SimulatorMenu)]
+    private static void ToggleSimulator() =>
+        PlayerPrefs.SetInt(DesktopControls.SimulatorKey, 1 - PlayerPrefs.GetInt(DesktopControls.SimulatorKey, 0));
+
+    [MenuItem(SimulatorMenu, true)]
+    private static bool ShowSimulatorCheckmark()
+    {
+        Menu.SetChecked(SimulatorMenu, PlayerPrefs.GetInt(DesktopControls.SimulatorKey, 0) == 1);
+        return !EditorApplication.isPlayingOrWillChangePlaymode;
+    }
+
     [MenuItem("HANDZONe/Build Desktop App (test)")]
     public static void BuildDesktopApp()
     {

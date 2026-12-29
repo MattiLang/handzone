@@ -21,6 +21,7 @@
 
 using Schema.Socket.Unity;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 using UnityEngine.XR.Interaction.Toolkit.Interactors.Casters;
 
@@ -38,9 +39,10 @@ namespace VNCScreen
         private NearFarInteractor _pointer;
         private Vector2 _textureCoord;
         private bool _pressed;
+        private bool _mouseOver;
 
         public Vector2D TextureCoord => new Vector2D { X = _textureCoord.x, Y = _textureCoord.y };
-        public bool IsHitting => _pointer;
+        public bool IsHitting => _pointer || _mouseOver;
 
         private void Start()
         {
@@ -59,7 +61,8 @@ namespace VNCScreen
                 return;
             }
 
-            UpdatePointer();
+            if (DesktopControls.Active) UpdateMouse();
+            else UpdatePointer();
         }
 
         private void UpdatePointer()
@@ -104,6 +107,37 @@ namespace VNCScreen
             _screen.UpdateMouse(uv, _pressed);
         }
 
+        /// <summary>
+        /// Without a headset: the mouse is the finger on the screen. A press starts on the screen and ends when the button
+        /// is let go or the cursor leaves it, so a move button never stays pressed.
+        /// </summary>
+        private void UpdateMouse()
+        {
+            var viewer = Camera.main;
+            var mouse = Mouse.current;
+            if (!viewer || mouse == null || !DesktopControls.MayUseRobotScreen)
+            {
+                Release();
+                return;
+            }
+
+            var ray = viewer.ScreenPointToRay(mouse.position.ReadValue());
+            if (!_surface.Raycast(ray, out var hit, MouseReach) ||
+                (Physics.Raycast(ray, out var front, hit.distance, Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore) && !transform.IsChildOf(front.collider.transform)))
+            {
+                Release();
+                return;
+            }
+
+            _mouseOver = true;
+            _textureCoord = hit.textureCoord;
+            _pressed = mouse.leftButton.wasPressedThisFrame || (_pressed && mouse.leftButton.isPressed);
+            _screen.UpdateMouse(_textureCoord, _pressed);
+        }
+
+        private const float MouseReach = 5f; // m
+
         private void OnDisable() => Release();
 
         private void Release()
@@ -111,6 +145,7 @@ namespace VNCScreen
             if (_pressed && _screen && _screen.IsConnected)
                 _screen.UpdateMouse(_textureCoord, false);
             _pressed = false;
+            _mouseOver = false;
             _pointer = null;
         }
     }

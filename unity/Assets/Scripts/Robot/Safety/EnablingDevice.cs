@@ -143,7 +143,7 @@ public class EnablingDevice : TetheredDevice
             position = 1;
         }
 
-        if (position != Position) SetPosition(position, Holder != null ? null : "Enabling device let go.");
+        if (position != Position) SetPosition(position, Holder != null || DesktopControls.Active ? null : "Enabling device let go.");
         if (_paddle != null) _paddle.localPosition = _paddleOut - new Vector3(0, 0, 0.008f * Value);
     }
 
@@ -157,6 +157,8 @@ public class EnablingDevice : TetheredDevice
 
     private float ReadValue()
     {
+        // Without a headset nobody holds it: a key, held down, is its middle position (simulated robots only).
+        if (Holder == null && DesktopControls.EnablingHeld) return (enableThreshold + panicThreshold) / 2;
         if (Holder is not XRBaseInputInteractor input) return 0;
         var reader = switchInput == Source.Trigger ? input.activateInput : input.selectInput;
         var value = reader != null ? reader.ReadValue() : 0;

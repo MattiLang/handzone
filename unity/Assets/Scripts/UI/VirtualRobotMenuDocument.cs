@@ -34,6 +34,7 @@ public class VirtualRobotMenuDocument : MonoBehaviour
     public UIDocument virtualRobotDocument;
 
     private ScrollView _sessionsGroupScrollView;
+    private Label _statusLabel;
     private Button _joinButton;
     private Button _createButton;
     private Button _backButton;
@@ -50,6 +51,8 @@ public class VirtualRobotMenuDocument : MonoBehaviour
     private void OnEnable()
     {
         _sessionsGroupScrollView = virtualRobotDocument.rootVisualElement.Q<ScrollView>("SessionsGroupScrollView");
+        _statusLabel = virtualRobotDocument.rootVisualElement.Q<Label>("ShortDescription");
+        if (!_creating) ShowStatus(null);
         _joinButton = virtualRobotDocument.rootVisualElement.Q<Button>("JoinButton");
         _createButton = virtualRobotDocument.rootVisualElement.Q<Button>("CreateButton");
         _returnButton = virtualRobotDocument.rootVisualElement.Q<Button>("ReturnButton");
@@ -95,8 +98,30 @@ public class VirtualRobotMenuDocument : MonoBehaviour
             return;
         }
 
-        GlobalClient.Instance.RequestVirtual();
-        MenuController.Instance.HideMenu();
+        ShowStatus("Starting your simulator...");
+        GlobalClient.Instance.RequestVirtual(success =>
+        {
+            if (success) MenuController.Instance.HideMenu();
+            else ShowStatus($"{ServerName} cannot give you a virtual robot now.");
+        });
+    }
+
+    private static string ServerName =>
+        GlobalClient.Instance != null ? ServerSettings.DisplayName(GlobalClient.Instance.url) : "The server";
+
+    /// <summary>Shows a message, or without one what this menu does and on which server.</summary>
+    private void ShowStatus(string message)
+    {
+        if (_statusLabel != null)
+            _statusLabel.text = message ?? $"Create or join any available session on: {ServerName}";
+    }
+
+    /// <summary>A simulator starts in a few seconds; a server without them never answers.</summary>
+    private System.Collections.IEnumerator WarnWhenSlow()
+    {
+        yield return new WaitForSecondsRealtime(10f);
+        if (_creating)
+            ShowStatus($"No answer yet. {ServerName} may not offer this robot. Go back, choose Log out and pick another server.");
     }
 
     /// <summary>Starts this student's own simulator of the lab's model (virtual:robot, about 4 s), then joins it.</summary>
@@ -111,17 +136,20 @@ public class VirtualRobotMenuDocument : MonoBehaviour
 
         _creating = true;
         var createText = _createButton.text;
-        _createButton.text = "Starting your simulator...";
+        _createButton.text = "Starting...";
+        ShowStatus($"Starting your simulator on: {ServerName}");
+        var warning = StartCoroutine(WarnWhenSlow());
         _createButton.SetEnabled(false);
         var success = await GlobalClient.Instance.RequestVirtualRobot(VirtualRobotModelEnum.FrankaResearch3);
         _creating = false;
         if (this == null) return;
+        if (warning != null) StopCoroutine(warning);
         _createButton.SetEnabled(true);
         if (!success)
         {
             _createButton.text = createText;
             Debug.LogWarning($"VirtualRobotMenu: {GlobalClient.Instance.LastVirtualRobotError}");
-            _createButton.tooltip = GlobalClient.Instance.LastVirtualRobotError;
+            ShowStatus($"{ServerName}: {GlobalClient.Instance.LastVirtualRobotError}");
             return;
         }
 

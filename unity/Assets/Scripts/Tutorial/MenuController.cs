@@ -218,6 +218,9 @@ public class MenuController : MonoBehaviour
 #endif
     }
 
+    /// <summary>Whether a menu is shown now.</summary>
+    public static bool AnyMenuOpen => _instance != null && _instance._isMenuOpen;
+
     private static bool InSession => GlobalClient.Instance != null && GlobalClient.Instance.Session != null;
 
     /// <summary>

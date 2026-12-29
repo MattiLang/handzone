@@ -145,6 +145,12 @@ public class RealRobotMenuDocument : MonoBehaviour
     private async void Join(string robotName)
     {
         ClearRobotButtons();
+        if (DesktopControls.RealRobotsBlocked)
+        {
+            _statusLabel.text = "Real robots need a headset for now. Choose Virtual Robot instead.";
+            return;
+        }
+
         _statusLabel.text = robotName == null ? "Requesting the real robot session..." : $"Requesting {robotName}...";
         var success = await GlobalClient.Instance.RequestRealSession(robotName);
 

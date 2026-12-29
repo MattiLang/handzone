@@ -163,6 +163,7 @@ public class PendantView : MonoBehaviour
         // seated at a desk; with a headset the user may also sit down).
         _originPosition = _origin.Origin.transform.position;
         _originRotation = _origin.Origin.transform.rotation;
+        DesktopControls.LookLevel();
         _origin.MatchOriginUpCameraForward(Vector3.up, facing);
         _origin.MoveCameraToWorldLocation(eye);
 
@@ -233,6 +234,12 @@ public class PendantView : MonoBehaviour
     /// </summary>
     private System.Collections.IEnumerator AttachEnablingDeviceSoon()
     {
+        if (DesktopControls.Active)
+        {
+            _jogger?.Say("Pendant view: hold Space to enable, then hold a jog button. Press View again to leave.");
+            yield break;
+        }
+
         for (var attempt = 1; attempt <= AttachTries && Active; attempt++)
         {
             yield return new WaitForSecondsRealtime(AttachDelay);

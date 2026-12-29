@@ -331,7 +331,8 @@ public class GlobalClient : MonoBehaviour
     /// <summary>
     /// Requests a virtual robot session from the server and join it.
     /// </summary>
-    public void RequestVirtual()
+    /// <param name="answered">Called with whether the server gave a session.</param>
+    public void RequestVirtual(Action<bool> answered = null)
     {
         _client.EmitAsync("virtual", response =>
         {
@@ -343,12 +344,14 @@ public class GlobalClient : MonoBehaviour
                 {
                     StartCoroutine(LoadSceneCoroutine("Scenes/Session"));
                     OnSessionJoined?.Invoke(Session);
+                    answered?.Invoke(true);
                     Debug.Log("Virtual session created and joined." + Session.Robot.Name);
                 });
             }
             else
             {
                 Debug.LogWarning("Could not join virtual session.");
+                UnityMainThreadDispatcher.Instance().Enqueue(() => answered?.Invoke(false));
             }
         }, SessionType);
     }
@@ -362,9 +365,11 @@ public class GlobalClient : MonoBehaviour
     /// </summary>
     public async Task<bool> RequestVirtualRobot(VirtualRobotModelEnum model)
     {
+        var client = _client;
         var tcs = new TaskCompletionSource<bool>();
         Action<SocketIOResponse> ack = response =>
         {
+            if (_client != client) return; // logged out meanwhile
             var success = response.GetValue<bool>();
             LastVirtualRobotError = success ? null : response.GetValue<string>(1);
             if (success) Session = response.GetValue<JoinSessionOut>(1);
@@ -387,11 +392,13 @@ public class GlobalClient : MonoBehaviour
         // Send a plain JSON object: this socket's serializer adds "$id" to objects and writes enums as numbers.
         var payload = Newtonsoft.Json.Linq.JObject.FromObject(new VirtualRobotIn { Model = model, Type = SessionType },
             JsonSerializer.Create(Schema.Socket.Index.Converter.Settings));
-        await _client.EmitAsync("virtual:robot", ack, payload);
+        await client.EmitAsync("virtual:robot", ack, payload);
 
         // The server waits up to 60 s for the simulator to start.
-        var finished = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(75)));
-        if (finished == tcs.Task) return tcs.Task.Result;
+        var giveUp = DateTime.UtcNow.AddSeconds(75);
+        while (!tcs.Task.IsCompleted && _client == client && DateTime.UtcNow < giveUp)
+            await Task.WhenAny(tcs.Task, Task.Delay(250));
+        if (tcs.Task.IsCompleted) return tcs.Task.Result;
         LastVirtualRobotError = "The server did not answer: the simulator did not start.";
         return false;
     }
