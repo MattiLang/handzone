@@ -8,6 +8,17 @@ export type SessionsOut = {
 
 export type SessionType = 'exercises' | 'sandbox'
 
+/** The robot model of a virtual robot (the same string as RobotDescription.model) */
+export type VirtualRobotModel = 'universal_robots_ur' | 'franka_research_3'
+
+/** virtual:robot: start a virtual robot of the given model, one per request (like 'virtual', which starts a UR) */
+export type VirtualRobotIn = {
+	/** The session type */
+	type: SessionType
+	/** The robot model */
+	model: VirtualRobotModel
+}
+
 /** Information about a real robot */
 export type RobotInfo = {
 	/** The name of the robot */

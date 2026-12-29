@@ -63,6 +63,25 @@ namespace Schema.Socket.Index
     }
 
     /// <summary>
+    /// virtual:robot: start a virtual robot of the given model, one per request (like 'virtual',
+    /// which starts a UR)
+    /// </summary>
+    public partial class VirtualRobotIn
+    {
+        /// <summary>
+        /// The robot model
+        /// </summary>
+        [JsonProperty("model")]
+        public VirtualRobotModelEnum Model { get; set; }
+
+        /// <summary>
+        /// The session type
+        /// </summary>
+        [JsonProperty("type")]
+        public SessionTypeEnum Type { get; set; }
+    }
+
+    /// <summary>
     /// Join Session Payload.
     /// </summary>
     public partial class JoinSessionOut
@@ -159,6 +178,13 @@ namespace Schema.Socket.Index
     /// </summary>
     public enum SessionTypeEnum { Exercises, Sandbox };
 
+    /// <summary>
+    /// The robot model of a virtual robot (the same string as RobotDescription.model)
+    ///
+    /// The robot model
+    /// </summary>
+    public enum VirtualRobotModelEnum { FrankaResearch3, UniversalRobotsUr };
+
     internal static class Converter
     {
         public static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
@@ -168,6 +194,7 @@ namespace Schema.Socket.Index
             Converters =
             {
                 SessionTypeEnumConverter.Singleton,
+                VirtualRobotModelEnumConverter.Singleton,
                 new IsoDateTimeConverter { DateTimeStyles = DateTimeStyles.AssumeUniversal }
             },
         };
@@ -212,5 +239,46 @@ namespace Schema.Socket.Index
         }
 
         public static readonly SessionTypeEnumConverter Singleton = new SessionTypeEnumConverter();
+    }
+
+    internal class VirtualRobotModelEnumConverter : JsonConverter
+    {
+        public override bool CanConvert(Type t) => t == typeof(VirtualRobotModelEnum) || t == typeof(VirtualRobotModelEnum?);
+
+        public override object ReadJson(JsonReader reader, Type t, object existingValue, JsonSerializer serializer)
+        {
+            if (reader.TokenType == JsonToken.Null) return null;
+            var value = serializer.Deserialize<string>(reader);
+            switch (value)
+            {
+                case "franka_research_3":
+                    return VirtualRobotModelEnum.FrankaResearch3;
+                case "universal_robots_ur":
+                    return VirtualRobotModelEnum.UniversalRobotsUr;
+            }
+            throw new Exception("Cannot unmarshal type VirtualRobotModelEnum");
+        }
+
+        public override void WriteJson(JsonWriter writer, object untypedValue, JsonSerializer serializer)
+        {
+            if (untypedValue == null)
+            {
+                serializer.Serialize(writer, null);
+                return;
+            }
+            var value = (VirtualRobotModelEnum)untypedValue;
+            switch (value)
+            {
+                case VirtualRobotModelEnum.FrankaResearch3:
+                    serializer.Serialize(writer, "franka_research_3");
+                    return;
+                case VirtualRobotModelEnum.UniversalRobotsUr:
+                    serializer.Serialize(writer, "universal_robots_ur");
+                    return;
+            }
+            throw new Exception("Cannot marshal type VirtualRobotModelEnum");
+        }
+
+        public static readonly VirtualRobotModelEnumConverter Singleton = new VirtualRobotModelEnumConverter();
     }
 }

@@ -54,7 +54,7 @@ next.prepare().then(() => {
 			logger.info(`Server is running on http://localhost:${env.PORT}`)
 
 			// start the docker manager
-			docker.requestVirtualRobot().then(robot => {
+			if (docker.enabled) docker.requestVirtualRobot().then(robot => {
 				logger.debug('Virtual Robot:', env.DOCKER.OPTIONS.host, robot.Config.Labels['slot'])
 				robots.connectVirtualRobot(robot, 'sandbox')
 			})

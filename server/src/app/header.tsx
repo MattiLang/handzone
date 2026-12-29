@@ -26,7 +26,7 @@ export const Header = async () => {
     const { user } = await validateRequest()
 
     // check if the user is admin
-    const admin = user?.id === "dc35f37334f3d9d881f1e3276295d37ca0944d64"
+    const admin = user?.admin
 
     return (
         <header className="flex shrink-0 items-center justify-between border-b border-300 bg-white p-2 shadow-md">

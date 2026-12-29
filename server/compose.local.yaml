@@ -1,0 +1,72 @@
+name: handzone-local
+services:
+  unity-restore:
+    build: ./unity-restore
+    volumes:
+      - ../unity/ProjectSettings:/unity/ProjectSettings:ro
+      - ../unity/Assets/NuGet.config:/unity/Assets/NuGet.config:ro
+      - ../unity/Assets/packages.config:/unity/Assets/packages.config:ro
+      - ../unity/Assets/Packages:/unity/Assets/Packages
+
+  db:
+    image: postgres:16.2
+    container_name: handzone-db
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:?Set DATABASE_USER in .env}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}
+      POSTGRES_DB: handzone
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ursim:
+    image: ghcr.io/newmedia-centre/ursim_cb3:3.15.8
+    platform: linux/amd64
+    container_name: handzone-ursim-robot-1
+    environment:
+      ROBOT_MODEL: UR5
+    ports:
+      - "127.0.0.1:6080:6080"
+      - "127.0.0.1:5990:5900"
+      - "127.0.0.1:30003:30003"
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.local
+    container_name: handzone
+    depends_on:
+      unity-restore:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      ursim:
+        condition: service_started
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${DATABASE_USER}:${DATABASE_PASSWORD}@db:5432/handzone?schema=public
+      CONFIG_PATH: /app/config.json
+      LOGS_PATH: /tmp/handzone-logs
+      DOCKER_NETWORK: handzone-local
+      PORT: 3000
+      TCP_PORT: 4000
+      VNC_PORT: 5900
+    volumes:
+      - ./config.local.json:/app/config.json:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:5900:5900"
+    restart: unless-stopped
+
+networks:
+  default:
+    name: handzone-local
+volumes:
+  database:

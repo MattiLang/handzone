@@ -15,6 +15,31 @@ HANDZONe server is a web application designed to control and monitor robots for 
 Before you begin, ensure you have met the following requirements:
 - **[Docker](https://www.docker.com/)**: For containerized deployment.
 
+## Local Unity and URSim
+
+From the `server` directory, copy `.env_template` to `.env` only if you do not already have one.
+Set `COMPOSE_FILE=compose.local.yaml`, supply the SURFconext test client ID and secret,
+and replace the example database credentials with a local user and URL-safe password.
+Set `ADMIN_EMAILS` to the full email address returned by SURFconext. Multiple addresses
+can be separated by commas. Use the same database credentials on subsequent starts.
+
+```sh
+docker compose up -d
+```
+
+Run Compose before opening Unity. The `unity-restore` service restores NuGet packages
+into `../unity/Assets/Packages` and exits with code 0 on success. The app waits for
+this step. Keep Docker Desktop file sharing enabled for the full checkout.
+The stack includes PostgreSQL, a UR5 in URSim, and automatic Prisma migrations.
+Open [Handzone](http://localhost:3000) or [URSim](http://127.0.0.1:6080/vnc.html?autoconnect=true).
+The OAuth client must allow `http://localhost:3000/api/auth/oauth/callback`.
+Port 3000 must be free. Use the **Real Robot** option in Unity for `robot-1`.
+This local stack does not create on-demand virtual robots or mount the Docker socket.
+
+Run `docker compose up -d` again after changing the email list. Removing an email
+does not revoke an existing admin flag. Use `docker compose up -d --build` after source changes.
+Use `docker compose down` to stop the stack. Adding `-v` deletes the database volume.
+
 ## Getting Started
 
 ### 1. Clone the Repository

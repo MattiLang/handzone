@@ -14,21 +14,31 @@ This application features a digital twin of a robotic arm, providing users with 
 - **VR Support**: An immersive experience that allows users to engage with the content in a virtual reality environment.
 - **Grasshopper integration**: Allows users to create a Grasshopper session to import meshes directly from Grasshopper to the 3D environment and the possibility to upload programs that have been created with Grasshopper [Robots plugin](https://github.com/visose/Robots). 
 
-## Prerequisites
-
-- **[Git](https://git-scm.com/downloads)**: Required to clone this repository.
-- **[Unity Editor (2022.3 or later)](https://unity.com/download)**: For running the VR application.
-- **[HANDZONe Server](../server/README.md)** to manage robots and devices to digital twin inside the VR application.
-- **[HANDZONe Grasshopper plugin](../grasshopper/README.md)** when connecting Grasshopper to Unity.
-- Meta Quest 2 or 3.
-
 ## Getting Started
 
-To get started with the HANDZONe Virtual Reality application, install the prerequisites first.
+1. Follow the [local setup](../README.md#getting-started) through the Compose step.
+   Use Unity **6000.5.10f1**. Keep the full checkout together because Unity resolves
+   `com.handzone.schema` from the adjacent `schema` directory.
+2. Connect a headset or activate Meta XR Simulator as the OpenXR runtime on Windows.
+3. Open the `unity` folder in Unity Hub. Allow time for package downloads, script
+   compilation and asset import. The editor imports **Starter Assets** from the
+   installed XR Interaction Toolkit when the sample is absent.
+4. Open `Assets/Scenes/MainMenu.unity` and press Play. The default server is
+   `http://127.0.0.1:3000`. For another machine, set the host, scheme and port on
+   the scene's `GlobalClient` to match that server.
+5. Sign in to the web app using SURFconext. Select Login in Unity and enter its PIN
+   in the web app. Create a booking if your new database has no sessions.
 
-1. Clone this Unity repository to your local machine.
-2. Make sure to run the configured [HANDZONe Server](../server/README.md) docker instance.
-3. Load this Unity project and connect to the server by configuring the `GlobalClient` component inside the `Scenes/MainMenu` scene to the address where the docker instance is running on.
+## Troubleshooting
+
+- **Missing SocketIO or SSH.NET assemblies** — Close Unity and run
+  `docker compose up -d` from `server`. Check `docker compose logs unity-restore`.
+  The one-time container should exit with code 0. It reads `Assets/packages.config`
+  and writes to the ignored `Assets/Packages` directory. No host .NET SDK is required.
+- **Missing XR assets** — In Package Manager, select XR Interaction Toolkit,
+  open Samples and import Starter Assets. Existing imports are preserved.
+- **Missing media or models** — Run `git lfs pull` at the repository root.
+  Keep Git available on PATH for Unity's Git package dependencies.
 
 ## Contributing
 
