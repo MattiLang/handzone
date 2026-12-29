@@ -123,11 +123,26 @@ public class GlobalClient : MonoBehaviour
         {
             Instance = this;
             DontDestroyOnLoad(gameObject);
+            if (ServerSettings.TryLoad(out var saved)) UseServer(saved);
         }
         else
         {
             Destroy(gameObject);
         }
+    }
+
+    /// <summary>
+    /// Uses another server from the next login on. Not while connected: log out (or restart) first.
+    /// </summary>
+    /// <returns>False when still connected; nothing changes then.</returns>
+    public bool UseServer(Uri address)
+    {
+        if (isConnected) return false;
+        scheme = address.Scheme;
+        host = address.Host;
+        port = address.Port;
+        Debug.Log($"[Server] Using {url}");
+        return true;
     }
 
     /// <summary>
@@ -155,7 +170,7 @@ public class GlobalClient : MonoBehaviour
     {
         try
         {
-            using (var client = new HttpClient())
+            using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) })
             {
                 // Encode the data as JSON
                 var jsonData = JsonConvert.SerializeObject(new
