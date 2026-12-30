@@ -1,0 +1,20 @@
+# Simulated FR3 in a container (Dockerfile): a HANDZONe virtual FR3 session, one per student.
+# Listens on all interfaces of the container; the server reaches it on its Docker network.
+
+[robot]
+kind = "simulated"
+host = "sim"
+realtime = "ignore"   # containers have no realtime scheduling; fine for the simulator
+
+[server]
+host = "0.0.0.0"
+port = 8765
+
+[policy]
+max_dynamics_factor = 0.5
+max_jog_linear_speed = 0.25   # m/s
+max_jog_angular_speed = 0.8   # rad/s
+recovery = "automatic"        # simulation only; physical robots require "explicit"
+
+[workspace]
+table_height = -0.01   # as in the lab: the base stands on a 1 cm plate

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import socket
 import threading
 import time
@@ -18,12 +19,13 @@ from conftest import READY, ROOT
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from handzone_franka import fr3
+from handzone_franka import config, fr3
 from handzone_franka.backend import FrankyBackend
 from handzone_franka.config import ServerConfig
 from handzone_franka.driver import Driver
 from handzone_franka.server import run
 from handzone_franka.sim import simulator
+from handzone_franka.validation import Validator
 
 pytestmark = pytest.mark.sim
 FINAL = {"succeeded", "aborted", "preempted", "rejected"}
@@ -209,7 +211,7 @@ async def test_linear_move_stays_on_its_line(c: Client):
     assert (await c.move({"kind": "joints", "q": list(q_approach)}, speed=1.0))["status"] == "succeeded"
     await c.settle()
     start = np.array(c.state["tcp_position"])
-    goal = np.array([start[0], start[1], 0.02])
+    goal = np.array([start[0], start[1], 0.035])  # the fingertips end 11.6 mm below the TCP
     command_id = await c.send({"type": "move", "speed": 0.5, "target": {
         "kind": "linear", "position": list(goal), "orientation": c.state["tcp_orientation"]}})
     deviation, direction = 0.0, (goal - start) / np.linalg.norm(goal - start)
@@ -351,6 +353,76 @@ async def test_jog_stops_when_refreshes_stop(c: Client):
     assert np.max(np.abs(c.q() - q_end)) < 0.005
     assert 0.2 < q_end[6] - q0[6] < 0.7
     assert [x["status"] for x in c.results(jog_id)] == ["accepted", "succeeded"]
+
+
+@scenario
+async def test_jog_down_with_a_tilted_gripper_stops_above_the_table(c: Client):
+    # 16 Dec: a pendant jog brought the Franka Hand's fingers to the table on the real robot.
+    v = Validator(config.load(ROOT / "config/simulation.toml"))
+    pose = fr3.forward_frames(READY, v.tcp)[-1].copy()
+    pose[:3, 3] = [0.45, 0.0, 0.07]
+    t = np.radians(40)
+    pose[:3, :3] = pose[:3, :3] @ np.array([[1, 0, 0], [0, np.cos(t), -np.sin(t)], [0, np.sin(t), np.cos(t)]])
+    q_start = v.solve_pose(pose, READY, None)
+    assert (await c.move({"kind": "joints", "q": list(q_start)}, speed=1.0))["status"] == "succeeded"
+    await c.settle()
+    jog_id = "jog-down"
+    for _ in range(100):  # up to 5 s at 20 Hz, straight down at the physical robot's jog cap
+        await c.send({"type": "jog", "id": jog_id, "mode": "cartesian", "velocity": [0, 0, -0.05, 0, 0, 0],
+                      "ttl_ms": 200})
+        if any(r["status"] in FINAL for r in c.results(jog_id)):
+            break
+        await asyncio.sleep(0.05)
+    r = await c.final(jog_id, timeout=5)
+    assert (r["status"], r["code"]) == ("aborted", "workspace"), r
+    await c.settle(0.5)
+    flange = fr3.forward_frames(c.q(), v.tcp)[fr3.DOF]
+    lowest = np.min(v._hand_margins(flange)) + v._hand_floor
+    table = v.cfg.workspace.table_height
+    assert lowest > table + 0.003, f"gripper {1000 * (lowest - table):.1f} mm above the table"
+    assert fr3.forward_frames(c.q(), v.tcp)[-1][2, 3] > lowest + 0.02  # the TCP check alone would allow more
+
+
+def test_jogs_and_stops_are_logged_with_the_pose(driver_url, caplog):
+    caplog.set_level(logging.INFO, logger="handzone_franka.driver")
+
+    async def body():
+        async with Client(driver_url) as c:
+            for _ in range(4):
+                await c.send({"type": "jog", "id": "logged-jog", "mode": "joint",
+                              "velocity": [0, 0, 0, 0, 0, 0, 0.2], "ttl_ms": 200})
+                await asyncio.sleep(0.05)
+            assert (await c.final("logged-jog", timeout=5))["code"] == "expired"
+            await c.final(await c.send({"type": "stop", "id": "logged-stop"}))
+
+    asyncio.run(body())
+    text = caplog.text
+    assert "Jog logged-jog start: joint velocity [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2]" in text
+    assert "Jog logged-jog succeeded (expired)" in text
+    assert "Stop logged-stop requested" in text
+    assert "above table: TCP" in text and "gripper" in text
+
+
+@scenario
+async def test_refreshes_after_a_stop_never_restart_the_jog(c: Client):
+    # A pendant keeps refreshing until it sees the jog's result; a client may even re-stamp the new epoch.
+    jog_id = "jog-stop"
+    msg = {"type": "jog", "id": jog_id, "mode": "joint", "velocity": [0.3, 0, 0, 0, 0, 0, 0], "ttl_ms": 200}
+    for _ in range(10):
+        await c.send(dict(msg))
+        await asyncio.sleep(0.05)
+    assert c.state["mode"] == "jogging"
+    stop_id = await c.send({"type": "stop"})
+    for _ in range(30):  # 1.5 s of late refreshes, half with the epoch from before the stop, half with the new one
+        await c.send({**msg, "epoch": c.epoch})
+        await asyncio.sleep(0.05)
+    assert (await c.final(stop_id, timeout=5))["status"] == "succeeded"
+    q_after = c.q()
+    await c.settle(0.5)
+    assert np.max(np.abs(c.q() - q_after)) < 0.005
+    assert c.state["mode"] == "idle"
+    finals = [r for r in c.results(jog_id) if r["status"] in FINAL]
+    assert [(r["status"], r["code"]) for r in finals] == [("aborted", "stopped")]
 
 
 @scenario

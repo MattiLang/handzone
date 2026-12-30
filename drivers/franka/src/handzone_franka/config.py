@@ -26,6 +26,8 @@ class RobotConfig(_Section):
     gripper: bool = True
     rehearsal: bool = Field(False, description="Simulation only: the description says rehearsal, so clients "
                                                 "can rehearse a physical session without the robot.")
+    realtime: Literal["enforce", "ignore"] = Field("enforce", description="Simulation only: 'ignore' runs "
+                                                   "without realtime scheduling (e.g. in a container).")
 
 
 class ServerConfig(_Section):
@@ -53,6 +55,9 @@ class WorkspaceConfig(_Section):
     tcp_clearance: float = 0.005
     flange_clearance: float = 0.05
     link_clearance: float = 0.10
+    hand_clearance: float = Field(0.01, ge=0, description=(
+        "Clearance [m] above the table for every point of the Franka Hand model (housing and fingertips, "
+        "fingers taken fully open), in addition to the TCP, flange and link points."))
     box_min: tuple[float, float, float] = (-0.3, -0.85, 0.0)
     box_max: tuple[float, float, float] = (0.9, 0.85, 1.2)
 
@@ -67,6 +72,8 @@ class EndEffectorConfig(_Section):
 
     translation: tuple[float, float, float] = (0.0, 0.0, 0.1034)
     rotation_z_deg: float = -45.0
+    franka_hand: bool = Field(True, description="A Franka Hand is mounted: check its housing and fingertips "
+                                                "against the table.")
 
     def matrix(self) -> np.ndarray:
         theta = np.radians(self.rotation_z_deg)
@@ -93,6 +100,8 @@ class Config(_Section):
                 raise ValueError('robot.kind = "physical" cannot use host = "sim"')
             if self.robot.rehearsal:
                 raise ValueError('robot.rehearsal is for simulated robots only')
+            if self.robot.realtime != "enforce":
+                raise ValueError('physical robots require robot.realtime = "enforce"')
         if self.robot.rehearsal:
             if self.robot.host != "sim":
                 raise ValueError('robot.rehearsal needs the embedded simulator (host = "sim")')

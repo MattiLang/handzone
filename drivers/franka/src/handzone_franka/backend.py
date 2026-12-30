@@ -74,12 +74,14 @@ class GripperSnapshot:
 
 class FrankyBackend:
     def __init__(self, host: str, *, max_dynamics_factor: float, torque_threshold: float,
-                 force_threshold: float, gripper: bool):
+                 force_threshold: float, gripper: bool, realtime: bool = True):
         log.info("Connecting to robot at %s; applying collision thresholds: %.1f Nm (joints), %.1f N (Cartesian)",
                  host, torque_threshold, force_threshold)
         self.robot = franky.Robot(host, relative_dynamics_factor=max_dynamics_factor,
                                   default_torque_threshold=torque_threshold,
-                                  default_force_threshold=force_threshold)
+                                  default_force_threshold=force_threshold,
+                                  realtime_config=(franky.RealtimeConfig.Enforce if realtime
+                                                   else franky.RealtimeConfig.Ignore))
         # franky defaults to Panda limits, which exceed the FR3 rectangular limits.
         for limit, fr3_value in ((self.robot.joint_velocity_limit, fr3.DQ_PLAN),
                                  (self.robot.joint_acceleration_limit, fr3.DDQ_MAX),

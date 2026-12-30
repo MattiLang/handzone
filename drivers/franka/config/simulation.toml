@@ -16,4 +16,4 @@ max_jog_angular_speed = 0.8   # rad/s
 recovery = "automatic"        # simulation only; physical robots require "explicit"
 
 [workspace]
-table_height = 0.0
+table_height = -0.01   # as in the lab: the base stands on a 1 cm plate

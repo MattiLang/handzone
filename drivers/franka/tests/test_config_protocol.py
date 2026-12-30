@@ -21,6 +21,15 @@ def test_physical_robot_cannot_use_automatic_recovery():
                        "max_jog_angular_speed": 0.2, "recovery": "automatic"}})
 
 
+def test_only_simulated_robots_may_run_without_realtime_scheduling():
+    assert config.load(ROOT / "config/simulation-docker.toml").robot.realtime == "ignore"
+    with pytest.raises(ValidationError, match="realtime"):
+        config.Config.model_validate({
+            "robot": {"kind": "physical", "host": "robot", "realtime": "ignore"},
+            "policy": {"max_dynamics_factor": 0.1, "max_jog_linear_speed": 0.05,
+                       "max_jog_angular_speed": 0.2, "recovery": "explicit"}})
+
+
 def test_unknown_config_keys_are_rejected():
     with pytest.raises(ValidationError):
         config.Config.model_validate({"robot": {"kind": "simulated", "host": "sim", "typo": 1},

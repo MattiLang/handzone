@@ -70,6 +70,20 @@ uv run python examples/demo.py
 > ROS's Boost and crash (`libboost_python38 … undefined symbol`). Run with
 > `env -u LD_LIBRARY_PATH -u PYTHONPATH uv run …` or from a shell without ROS.
 
+## Simulated FR3 in a container (virtual sessions)
+
+The HANDZONe server starts one simulated FR3 per virtual session, like its URSim
+containers. The image runs this driver with the embedded simulator:
+
+```bash
+docker build -t handzone-franka-sim:dev .
+docker run --rm -p 8765:8765 handzone-franka-sim:dev
+```
+
+It uses `config/simulation-docker.toml`: it listens on all interfaces of the
+container, and runs without realtime scheduling (`robot.realtime = "ignore"`, which
+the configuration allows for simulated robots only).
+
 ## Physical robot
 
 1. The FR3 must run system software that uses robot server protocol 10
