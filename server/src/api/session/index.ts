@@ -20,6 +20,9 @@
 // import dependencies
 import { Router, json } from 'express'
 
+// import middleware
+import { requireAdmin } from '../require-admin'
+
 // import handlers
 import { createSession, deleteSession } from './manage'
 import { updateStatus, deleteStatus } from './status'
@@ -32,5 +35,5 @@ session.use(json())
 // add the route handlers
 session.post('/', createSession)
 session.delete('/:id', deleteSession)
-session.put('/:id/status', updateStatus)
+session.put('/:id/status', requireAdmin, updateStatus)
 session.delete('/:id/status', deleteStatus)
