@@ -12,7 +12,7 @@
     "start": "NODE_ENV=production node dist/src/server/index.js",
     "deploy": "prisma migrate deploy && npm start",
     "lint": "next lint",
-    "test": "tsx --test src/server/*/__tests__/*.test.ts src/server/*/*/__tests__/*.test.ts"
+    "test": "tsx --test src/server/*/__tests__/*.test.ts src/server/*/*/__tests__/*.test.ts src/api/*/__tests__/*.test.ts"
   },
   "dependencies": {
     "@headlessui/react": "^2.0.4",
