@@ -42,6 +42,9 @@ public class PendantView : MonoBehaviour
     [Tooltip("Distance from the screen's centre to the eyes, along the screen's normal [m].")]
     public float viewDistance = 0.5f;
 
+    [Tooltip("The same without a headset: closer, so the screen's text is sharp on a normal monitor [m].")]
+    public float desktopViewDistance = 0.42f;
+
     [Tooltip("The user's eyes stay at least this far from the robot base, horizontally [m] (the FR3 reaches ~0.86 m).")]
     public float minDistanceFromBase = 1.0f;
 
@@ -139,7 +142,7 @@ public class PendantView : MonoBehaviour
 
         // The screen is read looking along its +z: the eyes go back along it, square to the screen.
         var normal = screenRotation * Vector3.back;
-        var eye = screenPosition + normal * viewDistance;
+        var eye = screenPosition + normal * (DesktopControls.Active ? desktopViewDistance : viewDistance);
         var facing = Flat(-normal);
         if (facing.sqrMagnitude < 1e-6f && robotBase != null) facing = Flat(robotBase.position - screenPosition);
         if (facing.sqrMagnitude < 1e-6f) facing = Flat(camera.transform.forward);

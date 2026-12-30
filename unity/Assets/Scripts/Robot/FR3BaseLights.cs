@@ -84,10 +84,14 @@ public class FR3BaseLights : MonoBehaviour
     /// <summary>What the lights show now, e.g. "blue Static: execution phase ready".</summary>
     [field: SerializeField] public string Showing { get; private set; } = "";
 
+    /// <summary>The colour shown now, flashing included (the pendant repeats it).</summary>
+    public Color Colour { get; private set; } = Color.white;
+
     private const float SlowHz = 0.6f, FastHz = 2f; // manual 9.3
     private Material _material;
     private SessionClient _session;
     private PendantSafety _safety;
+    private PendantJogger _jogger;
 
     private void Start()
     {
@@ -162,7 +166,7 @@ public class FR3BaseLights : MonoBehaviour
             Pattern.FastFlashing => Mathf.Repeat(Time.unscaledTime * FastHz, 1f) < 0.5f,
             _ => true
         };
-        _material.color = on ? colour : colour * offLevel;
+        _material.color = Colour = on ? colour : colour * offLevel;
         Showing = $"{Name(colour)} {pattern}: {meaning}";
     }
 
@@ -175,11 +179,14 @@ public class FR3BaseLights : MonoBehaviour
 
         if (_safety == null) _safety = GetComponentInChildren<PendantSafety>(true);
         var stopPressed = state.Mode == "user_stopped" || (_safety != null && _safety.EStopPressed);
+        if (_jogger == null) _jogger = GetComponentInChildren<PendantJogger>(true);
+        var locked = _jogger != null && _jogger.JointsLocked;
         return state.Mode switch
         {
             "disconnected" => (red, Pattern.Static, "loss of communication"),
             "error" => (red, Pattern.SlowFlashing, "safety violation or application error"),
             _ when stopPressed => (blue, Pattern.SlowFlashing, "stop device pressed: execution interrupted"),
+            "idle" when locked => (yellow, Pattern.Static, "joints locked on the pendant"),
             // With FCI active the real FR3 shows a steady green the whole time, moving or not (seen on fr3-lab;
             // manual: green static, task executing autonomously). The driver only reports these while it controls
             // the robot over FCI.

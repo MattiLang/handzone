@@ -88,6 +88,12 @@ public class PendantJogger : MonoBehaviour
     /// </summary>
     public bool StopLatched { get; set; }
 
+    /// <summary>
+    /// The Joints switch of the pendant (a training step from Desk, simulated robots only): locked, this pendant sends
+    /// no motion. It is this pendant's own switch and not a brake; a physical robot's brakes are worked in Desk.
+    /// </summary>
+    public bool JointsLocked { get; set; }
+
     public const string LatchedReason = "Stopped. Press Unlock to move the robot again.";
 
     /// <summary>Whether a hold is in progress (velocity jogging).</summary>
@@ -186,6 +192,7 @@ public class PendantJogger : MonoBehaviour
         if (StopLatched) return LatchedReason;
         if (motion)
         {
+            if (JointsLocked) return "The joints are locked: switch Joints to Unlocked first.";
             _safety ??= GetComponent<PendantSafety>();
             var device = _safety != null ? _safety.MotionBlocker() : null;
             if (device != null) return device;
@@ -207,7 +214,7 @@ public class PendantJogger : MonoBehaviour
 
         // A jog or step would preempt the sequence's current move, which then stops on "preempted".
         _runner ??= GetComponent<PendantSequenceRunner>();
-        if (_runner != null && _runner.State != PendantSequenceRunner.RunState.Idle) return "Stop the sequence first.";
+        if (_runner != null && _runner.State != PendantSequenceRunner.RunState.Idle) return "Stop the task first.";
 
         var caps = _session.RobotDescription?.Capabilities ?? new List<string>();
         if (!caps.Contains("jog.joint") && !caps.Contains("jog.cartesian") && !caps.Contains("move.linear"))

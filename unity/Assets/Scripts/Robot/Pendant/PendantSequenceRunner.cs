@@ -47,6 +47,8 @@ public class PendantSequenceRunner : MonoBehaviour
     /// <summary>Index of the step running now or next.</summary>
     public int Current { get; private set; }
     public string Message { get; private set; } = "";
+    /// <summary>Index of the step the last run failed on, or -1.</summary>
+    public int Failed { get; private set; } = -1;
     public event Action OnChanged;
 
     private SessionClient _session;
@@ -89,7 +91,7 @@ public class PendantSequenceRunner : MonoBehaviour
     public void Run()
     {
         if (State != RunState.Idle) return;
-        if (Current >= _store.Program.steps.Count) Current = 0;
+        if (Current >= _store.Steps.Count) Current = 0;
         _ = Execute(++_runToken, all: true);
     }
 
@@ -97,15 +99,20 @@ public class PendantSequenceRunner : MonoBehaviour
     public void StepOnce()
     {
         if (State != RunState.Idle) return;
-        if (Current >= _store.Program.steps.Count) Current = 0;
+        if (Current >= _store.Steps.Count) Current = 0;
         _ = Execute(++_runToken, all: false);
     }
 
-    public void Rewind()
+    /// <summary>Starts at the first step next time, e.g. after the task was changed.</summary>
+    public void Rewind() => StartAt(0);
+
+    /// <summary>The next run starts at this step.</summary>
+    public void StartAt(int step)
     {
         if (State != RunState.Idle) return;
-        Current = 0;
-        Set("Ready to start at step 1.");
+        Current = Mathf.Max(0, step);
+        Failed = -1;
+        Set($"Ready to start at block {Current + 1}.");
     }
 
     /// <summary>Ends the run; sends robot:stop unless the caller sends it itself.</summary>
@@ -121,10 +128,11 @@ public class PendantSequenceRunner : MonoBehaviour
 
     private async Task Execute(int token, bool all)
     {
-        var steps = _store.Program.steps;
+        var steps = _store.Steps;
+        Failed = -1;
         if (steps.Count == 0)
         {
-            Set("The program has no steps.");
+            Set("The task is empty: add an app first.");
             return;
         }
 
@@ -132,13 +140,14 @@ public class PendantSequenceRunner : MonoBehaviour
         while (token == _runToken && Current < steps.Count)
         {
             var step = steps[Current];
-            Set($"Step {Current + 1}: {step.Describe()}...");
+            Set($"Block {Current + 1}: {step.Describe()}...");
             var error = await RunStep(step, token);
             if (token != _runToken) return; // stopped meanwhile
             if (error != null)
             {
                 State = RunState.Idle;
-                Set($"Step {Current + 1} failed: {error}");
+                Failed = Current;
+                Set($"Block {Current + 1} failed: {error}");
                 return;
             }
 
@@ -147,7 +156,7 @@ public class PendantSequenceRunner : MonoBehaviour
         }
 
         State = RunState.Idle;
-        Set(Current >= steps.Count ? "Program finished." : $"Next: step {Current + 1}.");
+        Set(Current >= steps.Count ? "Task finished." : $"Next: block {Current + 1}.");
         if (Current >= steps.Count) Current = 0;
     }
 
@@ -181,6 +190,7 @@ public class PendantSequenceRunner : MonoBehaviour
         {
             case PendantStepKind.MoveJoints:
             case PendantStepKind.MoveLinear:
+                if (step.NeedsPose) return "it has no pose yet. Click the block and teach one.";
                 var pose = _store.Find(step.pose);
                 if (pose == null) return $"there is no pose called {step.pose}.";
                 var target = TargetFor(pose, step.kind == PendantStepKind.MoveLinear, out var why);

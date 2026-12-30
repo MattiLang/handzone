@@ -303,8 +303,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PendantTablet
   twin: {fileID: 6072301953811157770}
-  screenSize: {x: 840, y: 700}
-  metresPerPixel: 0.0005
+  screenSize: {x: 1200, y: 720}
+  metresPerPixel: 0.00045
   ghostColour: {r: 1, g: 0.85, b: 0.2, a: 0.35}
 --- !u!1001 &2501819263767044213
 PrefabInstance:
