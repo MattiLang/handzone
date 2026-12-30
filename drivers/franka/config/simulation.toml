@@ -1,0 +1,19 @@
+# Simulated FR3 (embedded franky-sim). Used for development, tests and
+# HANDZONe virtual sessions.
+
+[robot]
+kind = "simulated"
+host = "sim"
+
+[server]
+host = "127.0.0.1"
+port = 8765
+
+[policy]
+max_dynamics_factor = 0.5
+max_jog_linear_speed = 0.25   # m/s
+max_jog_angular_speed = 0.8   # rad/s
+recovery = "automatic"        # simulation only; physical robots require "explicit"
+
+[workspace]
+table_height = 0.0
