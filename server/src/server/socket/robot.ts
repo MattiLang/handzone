@@ -126,6 +126,9 @@ export const handleRobotEvents = (socket: RobotSocket, robot: RobotConnection, c
 	const driver = robot.driver
 	const onReject = (reason: string) => logger.warn(`Rejected robot command: ${reason}`, { user: socket.data.user.id })
 	const jogs = new WeakSet<CommandHandle>()
+	// Client jog ids that have ended. A pendant refreshes until it sees the result, so refreshes can
+	// arrive after a stop: they are dropped, so a stopped jog never starts again under the same id.
+	const endedJogs = new Set<string>()
 
 	/**
 	 * Answers the acknowledgement with the first result and sends the final one
@@ -161,11 +164,16 @@ export const handleRobotEvents = (socket: RobotSocket, robot: RobotConnection, c
 			return
 		}
 		const { id, ...command } = parsed.data
+		if (endedJogs.has(id)) return
 		// prefix the id, so jogs of different participants never share one
 		const handle = driver.jog(command, `${socket.id}:${id}`)
 		if (!jogs.has(handle)) {
 			jogs.add(handle)
-			handle.done.finally(() => jogs.delete(handle))
+			handle.done.finally(() => {
+				jogs.delete(handle)
+				endedJogs.add(id)
+				if (endedJogs.size > 256) endedJogs.delete(endedJogs.values().next().value!)
+			})
 			follow('jog', handle, undefined, id)
 		}
 	}, { authorizationOnly: true, onReject: reason => {
@@ -183,11 +191,11 @@ export const handleRobotEvents = (socket: RobotSocket, robot: RobotConnection, c
 	// stopping is allowed for everyone, also while the robot is paused
 	// (motion:emergency_stop is the stop button of the virtual teach pendant)
 	socket.on('motion:emergency_stop', () => {
-		control.stop('stop requested', { user: socket.data.user.id })
+		control.stop(`stop requested (motion:emergency_stop from ${socket.data.user.id})`, { user: socket.data.user.id })
 			.catch((e: Error) => logger.error('Could not stop the robot', { error: e.message }))
 	})
 	socket.on('robot:stop', (callback) => {
-		control.stop('stop requested', { user: socket.data.user.id })
+		control.stop(`stop requested (robot:stop from ${socket.data.user.id})`, { user: socket.data.user.id })
 			.then(() => typeof callback === 'function' && callback(true, null))
 			.catch((e: Error) => typeof callback === 'function' && callback(false, e.message))
 	})

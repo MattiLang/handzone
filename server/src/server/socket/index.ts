@@ -19,6 +19,7 @@
 
 // import dependencies
 import { Server } from 'socket.io'
+import { z } from 'zod'
 import { initNamespace } from './namespace'
 import { robots } from '@/server/robot'
 import { docker } from '@/server/docker'
@@ -39,11 +40,21 @@ import type {
 	NamespaceClientToServerEvents,
 	NamespaceServerToClientEvents,
 	NamespaceSocketData,
-	RobotNamespace
+	RobotNamespace,
+	CallbackFn
 } from './interface'
 import type { Namespace } from 'socket.io'
-import type { RobotSession } from '@/types/Socket/Index'
+import type { RobotSession, SessionType, JoinSessionOut } from '@/types/Socket/Index'
 import type { RobotConnection } from '../robot/connection'
+
+/** A virtual robot request (virtual:robot) */
+const VirtualRobot = z.object({
+	type: z.enum(['exercises', 'sandbox']),
+	model: z.enum(['universal_robots_ur', 'franka_research_3']),
+})
+
+/** How long a simulated FR3 container may take to start and describe itself */
+const VIRTUAL_FRANKA_START_MS = 60_000
 
 // create socket.io server
 export const init = () => {
@@ -79,29 +90,35 @@ export const init = () => {
 		})
 	})
 
+	/** Sends every client the virtual robot sessions and the capacity for new ones */
+	const broadcastSessions = () => {
+		const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
+			...publicRobotInfo(n.robot.info),
+			type: n.robot.virtual ?? 'sandbox',
+			users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
+		}))
+		server.emit('sessions', { capacity: docker.getCapacity(), sessions })
+	}
+
 	// forward read and write events
 	robots.on('join', (robot) => {
 		// create the namespace if it doesn't exist
 		if (!namespaces.has(robot.info.name)) {
 			const { nsp, dispose } = initNamespace((server.of(`/${robot.info.name}`) as unknown) as Namespace<NamespaceClientToServerEvents, NamespaceServerToClientEvents, InterServerEvents, NamespaceSocketData>, robot, logger.child({ entity: 'namespace', robot: robot.info, label: `SOCKET:NSP:${robot.info.name}` }), {
-				onVirtualSessionEmpty: () => docker.closeVirtualRobot(robot.info.name),
+				onVirtualSessionEmpty: () => {
+					// a virtual FR3's driver client reconnects by itself: close it before its container goes
+					robots.closeVirtualDriver(robot.info.name)
+					// the capacity is given back only once the container is gone: tell everyone then
+					docker.closeVirtualRobot(robot.info.name)
+						.then(broadcastSessions)
+						.catch(e => logger.error('Could not close the virtual robot', { error: e, robot: robot.info.name }))
+				},
 			})
 			namespaces.set(robot.info.name, { robot, nsp, dispose })
 		}
 
 		// send the new robot list if the robot is virtual
-		if (robot.virtual) {
-			// filter the namespaces for virtual robots
-			const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-				...publicRobotInfo(n.robot.info),
-				type: n.robot.virtual ?? 'sandbox',
-				users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
-			}))
-
-			// send the capacity and sessions
-			const capacity = docker.getCapacity()
-			server.emit('sessions', { capacity, sessions })
-		}
+		if (robot.virtual) broadcastSessions()
 	})
 
 	robots.on('leave', (robot) => {
@@ -117,18 +134,7 @@ export const init = () => {
 		}
 
 		// send the new robot list if the robot is virtual
-		if (robot.virtual) {
-			// filter the namespaces for virtual robots
-			const sessions: RobotSession[] = Array.from(namespaces.values()).filter(n => n.robot.virtual).map(n => ({
-				...publicRobotInfo(n.robot.info),
-				type: n.robot.virtual ?? 'sandbox',
-				users: Array.from(n.nsp.sockets.values()).map(s => s.data.user.name ?? '')
-			}))
-
-			// send the capacity and sessions
-			const capacity = docker.getCapacity()
-			server.emit('sessions', { capacity, sessions })
-		}
+		if (robot.virtual) broadcastSessions()
 	})
 
 	// handle connection events
@@ -193,13 +199,13 @@ export const init = () => {
 			callback(true, { robot: publicRobotInfo(robot.info), token })
 		})
 
-		// spawn virtual robot
-		socket.on('virtual', async (type, callback) => {
+		// spawn a virtual robot: a URSim container, or a simulated FR3 container
+		const spawnVirtual = async (type: SessionType, model: 'ur' | 'franka', callback: CallbackFn<JoinSessionOut>) => {
 			if (!docker.enabled) return callback(false, 'Virtual robots are disabled')
-			logger.info('Virtual robot requested', { user: socket.data.user })
+			logger.info('Virtual robot requested', { user: socket.data.user, model })
 
 			// try to spawn a virtual robot
-			const robot = await docker.requestVirtualRobot()
+			const robot = await docker.requestVirtualRobot(model)
 
 			// connect to the virtual robot
 			const info = await robots.connectVirtualRobot(robot, type)
@@ -208,11 +214,13 @@ export const init = () => {
 			const token = await generateAccessToken(socket.data.user, info)
 			socket.data.namespace = info
 
-			// wait for the robot to be ready
-			await new Promise((resolve) => {
+			// wait for the robot to be ready (an FR3 container that never comes up is closed again)
+			const ready = await new Promise<boolean>((resolve) => {
+				const timeout = model === 'franka' ? setTimeout(() => { robots.off('join', listen); resolve(false) }, VIRTUAL_FRANKA_START_MS) : undefined
 				const listen = (connection: RobotConnection) => {
 					if (connection.info.name === info.name) {
 						robots.off('join', listen)
+						clearTimeout(timeout)
 
 						// wait for an additional second to be sure
 						setTimeout(() => resolve(true), 1000)
@@ -220,8 +228,32 @@ export const init = () => {
 				}
 				robots.on('join', listen)
 			})
+			if (!ready) {
+				logger.error('Virtual robot did not start', { robot: info.name, model })
+				robots.closeVirtualDriver(info.name)
+				await docker.closeVirtualRobot(info.name).catch(e => logger.error('Could not close the virtual robot', { error: e }))
+				return callback(false, 'The virtual robot did not start. Please try again.')
+			}
 
 			callback(true, { robot: publicRobotInfo(info), token })
+		}
+
+		socket.on('virtual', (type, callback) => {
+			spawnVirtual(type, 'ur', callback).catch(e => {
+				logger.error('Could not start a virtual robot', { error: e, user: socket.data.user })
+				if (typeof callback === 'function') callback(false, 'Could not start a virtual robot.')
+			})
+		})
+
+		socket.on('virtual:robot', (payload, callback) => {
+			if (typeof callback !== 'function') return
+			const parsed = VirtualRobot.safeParse(payload)
+			if (!parsed.success) return callback(false, 'virtual:robot needs { type: "exercises" | "sandbox", model: "universal_robots_ur" | "franka_research_3" }')
+			spawnVirtual(parsed.data.type, parsed.data.model === 'franka_research_3' ? 'franka' : 'ur', callback)
+				.catch(e => {
+					logger.error('Could not start a virtual robot', { error: e, user: socket.data.user })
+					callback(false, 'Could not start a virtual robot.')
+				})
 		})
 
 		// join real robot

@@ -133,6 +133,8 @@ export class ProtocolDriver extends (EventEmitter as new () => TypedEmitter<Driv
 	description: RobotDescription | null = null
 	state: RobotState | null = null
 	epoch = 0
+	/** The epoch each running jog started in (its refreshes carry it) */
+	private jogEpochs = new Map<string, number>()
 
 	private ws: WebSocket | null = null
 	private open = false
@@ -168,11 +170,15 @@ export class ProtocolDriver extends (EventEmitter as new () => TypedEmitter<Driv
 		const existing = this.pending.get(id)
 		const message = { type: 'jog', id, mode: command.mode, velocity: command.velocity, ttl_ms: command.ttlMs ?? 200 }
 		if (existing) {
-			// refresh: the driver answers a refresh only if it ends the jog
-			this.sendRaw({ ...message, epoch: this.epoch })
+			// refresh: the driver answers a refresh only if it ends the jog. It keeps the epoch the jog
+			// started in, so a refresh sent after a stop is stale and can never move the arm again.
+			this.sendRaw({ ...message, epoch: this.jogEpochs.get(id) ?? this.epoch })
 			return existing.handle
 		}
-		return this.command(id, message)
+		const handle = this.command(id, message)
+		this.jogEpochs.set(id, this.epoch)
+		handle.done.then(() => this.jogEpochs.delete(id))
+		return handle
 	}
 
 	gripper(command: GripperCommand): CommandHandle {

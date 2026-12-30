@@ -148,6 +148,25 @@ describe('ProtocolDriver', () => {
 		driver.close()
 	})
 
+	it('keeps the epoch a jog started in for its refreshes', async () => {
+		fake.reply = (msg, send) => {
+			if (msg.type === 'jog' && fake.received.filter(m => m.id === msg.id).length === 1) send({ type: 'result', id: msg.id, status: 'accepted' })
+		}
+		const driver = await connect()
+		const jog = { mode: 'joint' as const, velocity: [0.2, 0, 0, 0, 0, 0, 0], ttlMs: 100 }
+		const handle = driver.jog(jog, 'jog-epoch')
+		await until(() => fake.received.some(m => m.id === 'jog-epoch'))
+		// a stop elsewhere bumps the epoch while the pendant still refreshes
+		fake.client!.send(JSON.stringify(state(4)))
+		await until(() => driver.epoch === 4)
+		driver.jog(jog, 'jog-epoch')
+		await until(() => fake.received.filter(m => m.id === 'jog-epoch').length === 2)
+		assert.deepEqual(fake.received.filter(m => m.id === 'jog-epoch').map(m => m.epoch), [3, 3])
+		fake.client!.send(JSON.stringify({ type: 'result', id: 'jog-epoch', status: 'aborted', code: 'stopped' }))
+		assert.equal((await handle.done).status, 'aborted')
+		driver.close()
+	})
+
 	it('sends stop without an epoch and waits for the confirmation', async () => {
 		fake.reply = (msg, send) => { if (msg.type === 'stop') send({ type: 'result', id: msg.id, status: 'succeeded' }) }
 		const driver = await connect()

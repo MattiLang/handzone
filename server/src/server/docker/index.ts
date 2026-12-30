@@ -79,8 +79,8 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 		})
 	}
 
-	// request a new virtual polyscope instance, which will be spawned once it is available
-	requestVirtualRobot = async () => {
+	// request a new virtual robot (a URSim polyscope, or a simulated FR3), which will be spawned once it is available
+	requestVirtualRobot = async (model: 'ur' | 'franka' = 'ur') => {
 		logger.info('Requesting virtual robot...')
 
 		// emit a capacity event if the semaphore is full
@@ -98,53 +98,86 @@ export class DockerManager extends (EventEmitter as new () => DockerEmitter) {
 		const slot = [...this._slotMachine.values()][0]
 		if (!slot || !this._slotMachine.delete(slot)) {
 			logger.error('No available slots in the slot machine')
+			this._semaphore.release()
 			throw new Error('No available slots in the slot machine')
 		}
 
-		// create container
-		logger.info('Creating virtual robot...', { network: env.DOCKER_NETWORK, slot })
-		const container = await this.docker.createContainer({
-			Image: 'ghcr.io/newmedia-centre/ursim_cb3:3.15.8',
-			HostConfig: {
-				RestartPolicy: { Name: 'always' },
-				NetworkMode: env.DOCKER_NETWORK,
-				PortBindings: {
-					'30001/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}01` }],
-					'30002/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}02` }],
-					'30003/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}03` }],
-					'30004/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}04` }],
-					'30011/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}11` }],
-					'30012/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}12` }],
-					'30013/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}13` }],
-					'5900/tcp': [{ HostPort: `59${slot.toString().padStart(2, '0')}` }],
-					'6080/tcp': [{ HostPort: `608${slot.toString().padStart(2, '0')}` }],
-				}
-			},
-			ExposedPorts: {
-				'30001/tcp': {},
-				'30002/tcp': {},
-				'30003/tcp': {},
-				'30004/tcp': {},
-				'30011/tcp': {},
-				'30012/tcp': {},
-				'30013/tcp': {},
-				'5900/tcp': {},
-				'6080/tcp': {},
-			},
-			Labels: {
-				'slot': `${slot.toString().padStart(2, '0')}`,
-				'handzone': 'virtual'
-			},
-		})
+		// create and start the container; on failure, give the slot and the capacity back
+		logger.info('Creating virtual robot...', { network: env.DOCKER_NETWORK, slot, model })
+		let container: Docker.Container | undefined
+		try {
+			container = model === 'franka' ? await this._createFrankaContainer(slot) : await this._createUrContainer(slot)
+			await container.start()
 
-		// start container
-		await container.start()
-
-		// return the container info
-		const name = await this._getName(container)
-		this.containers.set(name, container)
-		return await container.inspect()
+			// return the container info
+			const name = await this._getName(container)
+			this.containers.set(name, container)
+			return await container.inspect()
+		} catch (error) {
+			logger.error('Could not start a virtual robot', { error, slot, model })
+			await container?.remove({ force: true }).catch(() => {})
+			this._slotMachine.add(slot)
+			this._semaphore.release()
+			throw error
+		}
 	}
+
+	/** A URSim CB3 polyscope */
+	_createUrContainer = (slot: number) => this.docker.createContainer({
+		Image: 'ghcr.io/newmedia-centre/ursim_cb3:3.15.8',
+		HostConfig: {
+			RestartPolicy: { Name: 'always' },
+			NetworkMode: env.DOCKER_NETWORK,
+			PortBindings: {
+				'30001/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}01` }],
+				'30002/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}02` }],
+				'30003/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}03` }],
+				'30004/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}04` }],
+				'30011/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}11` }],
+				'30012/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}12` }],
+				'30013/tcp': [{ HostPort: `3${slot.toString().padStart(2, '0')}13` }],
+				'5900/tcp': [{ HostPort: `59${slot.toString().padStart(2, '0')}` }],
+				'6080/tcp': [{ HostPort: `608${slot.toString().padStart(2, '0')}` }],
+			}
+		},
+		ExposedPorts: {
+			'30001/tcp': {},
+			'30002/tcp': {},
+			'30003/tcp': {},
+			'30004/tcp': {},
+			'30011/tcp': {},
+			'30012/tcp': {},
+			'30013/tcp': {},
+			'5900/tcp': {},
+			'6080/tcp': {},
+		},
+		Labels: {
+			'slot': `${slot.toString().padStart(2, '0')}`,
+			'handzone': 'virtual'
+		},
+	})
+
+	/**
+	 * A simulated FR3: the driver with its embedded simulator (drivers/franka/Dockerfile). The driver
+	 * protocol has no authentication, so its port is published on the loopback interface only; the
+	 * server normally reaches it on the shared Docker network.
+	 */
+	_createFrankaContainer = (slot: number) => this.docker.createContainer({
+		Image: env.DOCKER.FRANKA_IMAGE,
+		HostConfig: {
+			RestartPolicy: { Name: 'always' },
+			NetworkMode: env.DOCKER_NETWORK,
+			PortBindings: {
+				'8765/tcp': [{ HostIp: '127.0.0.1', HostPort: `3${slot.toString().padStart(2, '0')}65` }],
+			},
+		},
+		ExposedPorts: { '8765/tcp': {} },
+		Labels: {
+			'slot': `${slot.toString().padStart(2, '0')}`,
+			'handzone': 'virtual',
+			'model': 'franka',
+		},
+	})
 
 	// close a virtual polyscope instance
 	closeVirtualRobot = async (name: string) => {
