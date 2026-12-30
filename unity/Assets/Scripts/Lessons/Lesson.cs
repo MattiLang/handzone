@@ -61,6 +61,9 @@ public sealed class LessonStep
     /// <summary>The student moves the robot: the card says so when the robot is locked or stopped.</summary>
     public bool NeedsMotion;
 
+    /// <summary>The step uses the small practice task, which is put on the tablet's timeline.</summary>
+    public bool PracticeTask;
+
     /// <summary>Extra buttons on the card, e.g. the answers to a question.</summary>
     public List<(string label, Action<LessonContext> press)> Buttons = new();
 

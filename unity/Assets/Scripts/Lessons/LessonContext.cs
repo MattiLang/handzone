@@ -58,9 +58,6 @@ public sealed class LessonContext
         : Jogger.JointsLocked ? "The joints are locked. On the tablet, switch Joints to Unlocked."
         : null;
 
-    /// <summary>The robot is on a move (not a jog), as robot:state reports it.</summary>
-    public bool MoveRunning => State?.Mode == "moving";
-
     /// <summary>The robot follows a jog button now.</summary>
     public bool Jogging => Jogger.Commanded != null && State?.Mode == "jogging";
 
@@ -74,6 +71,13 @@ public sealed class LessonContext
     public static string EnableHint =>
         DesktopControls.Active ? "hold Space" : "press the enabling device halfway";
 
+    /// <summary>A task stopped since the last frame because the enabling device was let go of (or squeezed hard).</summary>
+    public bool StoppedByDevice { get; private set; }
+
+    /// <summary>A task stopped since the last frame because KEEP PRESSED TO TEST was let go of.</summary>
+    public bool StoppedByButton { get; private set; }
+
+    private bool _taskRan, _testHeld; // in the last frame
     private PendantJogger.Command? _command;
 
     /// <summary>
@@ -82,6 +86,13 @@ public sealed class LessonContext
     /// </summary>
     public void Measure()
     {
+        var stopped = _taskRan && !Tablet.TaskRunning && Safety?.EStopPressed != true;
+        var enabled = Enable == PendantSafety.EnableState.Enabled;
+        StoppedByDevice = stopped && !enabled;
+        StoppedByButton = stopped && enabled && _testHeld && !Tablet.TestButtonHeld;
+        _taskRan = Tablet.TaskRunning;
+        _testHeld = Tablet.TestButtonHeld;
+
         var commanded = Jogger.Commanded;
         if (commanded != null) _command = commanded;
         else if (State?.Mode != "jogging") _command = null;
@@ -94,36 +105,5 @@ public sealed class LessonContext
 
         if (command.Value.Mode == RobotJogModeEnum.Joint) Tally.JointJog(command.Value.Axis, State.Q);
         else Tally.AxisJog(command.Value.Frame == PendantJogger.Frame.Tool, command.Value.Axis, State.TcpPosition);
-    }
-
-    /// <summary>
-    /// A slow turn of joint 1, for the student to stop. It goes through the same checks as every movement of the
-    /// tablet, so the joints must be unlocked and the enabling device held; letting go stops it as well.
-    /// </summary>
-    public async void StartTestMove(double angle, double speed)
-    {
-        var blocker = Jogger.Blocker();
-        if (blocker != null)
-        {
-            Feedback = blocker;
-            return;
-        }
-
-        if (GhostParts.IsPhysical(Session.RobotDescription) || MoveRunning || Jogger.StepActive) return;
-
-        // Away from the tablet, which stands on the robot's left, unless the arm is already on the right.
-        var direction = State.Q[0] > -0.2 ? -1 : 1;
-        var target = PendantMath.JointStep(State.Q, 0, direction * angle, Session.RobotDescription, out var refusal);
-        if (target == null)
-        {
-            Feedback = refusal;
-            return;
-        }
-
-        Feedback = "The robot is moving. Now stop it.";
-        var ack = await Session.MoveRobot(target, speed);
-        if (Tablet == null) return; // the session ended meanwhile
-        if (!ack.Ok) Feedback = ack.Error;
-        else if (ack.Result?.Status == RobotResultStatusEnum.Rejected) Feedback = PendantJogger.Describe(ack.Result);
     }
 }

@@ -65,6 +65,7 @@ public class LessonRunner : MonoBehaviour
     private LessonContext _context;
     private LessonCard _card;
     private bool _hidden; // the student put the card away; "Show lesson" brings it back
+    private bool _practiceReady; // the open step's practice task is on the timeline
     private bool[] _done; // the open step's tasks
     private int _step = -1; // the open step; Steps.Count is the closing page
 
@@ -102,6 +103,7 @@ public class LessonRunner : MonoBehaviour
         var step = _lesson.Steps[_step];
         _context.StepTime += Time.deltaTime;
         _context.Measure();
+        if (step.PracticeTask && !_practiceReady) _practiceReady = _context.Tablet.OpenPracticeTask();
         step.Tick?.Invoke(_context);
 
         for (var i = 0; i < step.Tasks.Count; i++)
@@ -204,6 +206,7 @@ public class LessonRunner : MonoBehaviour
         _context.Feedback = null;
         _context.Flag = false;
         _context.StepTime = 0;
+        _practiceReady = false;
 
         if (_step == _lesson.Steps.Count)
         {

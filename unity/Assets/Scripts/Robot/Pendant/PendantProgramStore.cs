@@ -198,6 +198,32 @@ public class PendantProgramStore
         return task;
     }
 
+    /// <summary>
+    /// Opens the task with this name, made when there is none, and fills it with joint motions to these poses. A task
+    /// and poses with these names are replaced; everything else the student saved stays.
+    /// </summary>
+    public void OpenPractice(string name, IEnumerable<(string pose, List<double> q)> motions)
+    {
+        var steps = new List<PendantStep>();
+        foreach (var (poseName, q) in motions)
+        {
+            Program.poses.RemoveAll(p => p.name == poseName);
+            Program.poses.Add(new PendantPose { name = poseName, q = q });
+            steps.Add(new PendantStep { kind = PendantStepKind.MoveJoints, pose = poseName });
+        }
+
+        var index = Program.tasks.FindIndex(t => t.name == name);
+        if (index < 0)
+        {
+            Program.tasks.Add(new PendantTask { name = name });
+            index = Program.tasks.Count - 1;
+        }
+
+        Program.tasks[index].steps = steps;
+        Program.currentTask = index;
+        Save();
+    }
+
     /// <summary>Renames the current task; false when the name is empty or taken.</summary>
     public bool RenameTask(string name)
     {

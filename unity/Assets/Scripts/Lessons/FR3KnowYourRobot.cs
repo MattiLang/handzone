@@ -284,27 +284,25 @@ public static class FR3KnowYourRobot
         Id = "stop",
         Title = "Stop the robot",
         NeedsMotion = true,
-        Summary = "Stop a moving robot by letting go, and with the STOP button of this tablet.",
-        Text = $"Press Test move below while you {LessonContext.EnableHint}: the robot turns slowly. First stop it by " +
-               "letting go. That is how you stop the real robot while you jog or test.\n\n" +
-               "Then start it again and press the red STOP. This button is an extra of our tablet: it keeps the robot " +
-               "stopped until you press Reset. The real Desk has a Stop button for a running task. Both are normal " +
-               "stops by software, not the emergency stop.",
-        Buttons = { ("Test move", StartTestMove) },
+        Summary = "Stop a moving robot by letting go, of the enabling device and of the button on the screen.",
+        PracticeTask = true,
+        Text = "While you test a task on the FR3, you hold two things: the enabling device, and a button in Desk. Let go of " +
+               "either one, and the robot stops. Jogging works the same way.\n\n" +
+               $"A small task is ready on the tablet. Choose PROG, then Test. {(DesktopControls.Active ? "Hold Space" : "Press the enabling device halfway")} " +
+               "and keep the blue button KEEP PRESSED TO TEST pressed: the robot turns to and fro. Then stop it in both ways.\n\n" +
+               "In EXEC, a task on the real FR3 runs without holding anything. Desk has a Stop button to end it, here " +
+               "called STOP TASK.",
         Tasks =
         {
-            // The robot's state still says "moving" just after the student stops it.
-            new LessonTask(DesktopControls.Active ? "Let go of Space while the robot moves" : "Let go while the robot moves",
-                c => c.MoveRunning && !c.Jogger.StopLatched && c.Enable != PendantSafety.EnableState.Enabled &&
-                     Say(c, "Stopped. Start Test move again for the STOP button.")),
-            new LessonTask("Press STOP while the robot moves",
-                c => c.Jogger.StopLatched && c.MoveRunning && c.Safety?.EStopPressed != true &&
-                     (c.Flag = Say(c, "Stopped. Now press Reset on the tablet."))),
-            new LessonTask("Press Reset", c => c.Flag && !c.Jogger.StopLatched && Say(c, null))
+            new LessonTask("On the tablet, choose PROG, then Test", c => c.Tablet.InTest),
+            new LessonTask(DesktopControls.Active
+                    ? "Let go of Space while the robot moves"
+                    : "Let go of the enabling device while the robot moves",
+                c => c.StoppedByDevice && Say(c, "Stopped by the enabling device.")),
+            new LessonTask("Let go of KEEP PRESSED TO TEST while it moves",
+                c => c.StoppedByButton && Say(c, "Stopped by the button."))
         }
     };
-
-    private static void StartTestMove(LessonContext c) => c.StartTestMove(PendantMath.Rad(60), 0.1);
 
     private static bool Say(LessonContext c, string feedback)
     {
@@ -323,13 +321,13 @@ public static class FR3KnowYourRobot
                    ? "Click the red button to press it, and click it again to release it. "
                    : "Push the red button to press it. To release it, grab it and twist. ") +
                "The robot stays locked until you unlock the joints on the tablet, as in the real Desk. " +
-               "You can also try it during a Test move.",
+               $"You can also press it while a task runs: choose EXEC, {LessonContext.EnableHint} and press RUN YOUR TASK.",
+        PracticeTask = true,
         Enter = c =>
         {
             MarkEmergencyStop(c);
             c.Visuals.Name(c.Visuals.Link("X3 plug (emergency stop)"), "X3");
         },
-        Buttons = { ("Test move", StartTestMove) },
         Tasks =
         {
             new LessonTask("Press the emergency stop",
@@ -351,15 +349,15 @@ public static class FR3KnowYourRobot
                "White: waiting. Yellow: the joints are locked.\n" +
                "Blue: ready to move. Green: carrying out a movement or a task.\n" +
                "Flashing blue: interrupted, waiting for you. Flashing red: an error or the emergency stop.\n\n" +
-               "Now you make the colours, with everything you have learned.",
+               "Now you make the colours yourself, with the practice task on the tablet.",
+        PracticeTask = true,
         Enter = c => c.Visuals.Name(c.Visuals.Link("fr3_link0"), "Status light", Vector3.up * 0.06f),
-        Buttons = { ("Test move", StartTestMove) },
         Tasks =
         {
             new LessonTask($"Blue: {LessonContext.EnableHint}",
                 c => c.LightIs(FR3BaseLights.Light.Blue, FR3BaseLights.Pattern.Static)),
-            new LessonTask("Green: start Test move",
-                c => c.MoveRunning && c.LightIs(FR3BaseLights.Light.Green, FR3BaseLights.Pattern.Static)),
+            new LessonTask("Green: test the task (PROG, Test)",
+                c => c.Tablet.TaskRunning && c.LightIs(FR3BaseLights.Light.Green, FR3BaseLights.Pattern.Static)),
             new LessonTask("Flashing red: press the emergency stop",
                 c => c.Safety != null && c.Safety.EStopPressed &&
                      c.LightIs(FR3BaseLights.Light.Red, FR3BaseLights.Pattern.SlowFlashing) &&

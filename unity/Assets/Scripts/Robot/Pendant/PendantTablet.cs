@@ -21,6 +21,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Schema.Socket.Robot;
 using Schema.Socket.Unity;
 using TMPro;
@@ -37,8 +38,8 @@ using UnityEngine.XR.Interaction.Toolkit.UI;
 /// Left: the timeline with the current task's blocks, a message bar, and the library (tasks and apps). A strip in the
 /// robot's light colour. Right: the sidebar with a live view, the system state and the workflow chosen on the rail:
 /// PROG (Teach, Test, Jog) or EXEC (Run).
-/// Different from Desk on purpose: STOP (with Reset), View and the session kind (with its coloured border) are always
-/// visible, Cartesian jogging sits on the Jog page (Desk has X, Y, Z buttons and the choice of frame in its Fine Adjust
+/// Different from Desk on purpose: View and the session kind (with its coloured border) are always visible, STOP (with
+/// Reset) is there on a physical robot (Desk only has a Stop button for a running task), Cartesian jogging sits on the Jog page (Desk has X, Y, Z buttons and the choice of frame in its Fine Adjust
 /// Pose window), saved poses have a ghost preview, and the enabling device is needed in EXEC as well (when the lab
 /// requires it). As in Desk: the Joints switch, also after an emergency stop, and KEEP PRESSED TO TEST. Recovery on the physical robot, brakes and safety settings stay in Desk.
 /// </summary>
@@ -116,7 +117,7 @@ public class PendantTablet : MonoBehaviour
     private TMP_Text _kindLabel, _modeLabel, _controlLabel, _messageLabel, _deviceLabel;
     private PendantSafety _safety;
     private FR3BaseLights _lights;
-    private Button _takeControlButton, _recoverButton, _resetButton;
+    private Button _takeControlButton, _recoverButton, _resetButton, _stopButton;
     private string _stopResult; // the answer to the last STOP, shown while the latch is set
 
     // mode and workflow
@@ -166,6 +167,8 @@ public class PendantTablet : MonoBehaviour
     private float _previewPressTime;
     private string _planningPose; // a preview on its way
     private bool _moving;
+    private float _moveSent = float.NegativeInfinity; // when the last move was answered; robot:state follows a little later
+    private const float MoveSettles = 0.5f; // [s]
     private string _goId; // the last Go's move id, for logging its final result
 
     /// <summary>Logs the final result of the last Go.</summary>
@@ -193,6 +196,12 @@ public class PendantTablet : MonoBehaviour
     public bool InExecution => _flow == Flow.Run;
 
     public bool TaskRunning => _runner != null && Running;
+
+    /// <summary>The Test page (PROG) is open.</summary>
+    public bool InTest => _flow == Flow.Test;
+
+    /// <summary>KEEP PRESSED TO TEST is down.</summary>
+    public bool TestButtonHeld { get; private set; }
 
     private bool Running => _runner.State != PendantSequenceRunner.RunState.Idle;
 
@@ -414,9 +423,10 @@ public class PendantTablet : MonoBehaviour
         var viewButton = PendantUi.Button(bar, "View", 100, view.Toggle, null, 18);
         _segments.Add((viewButton, () => view.Active, Blue, SideRow));
 
-        // STOP is never disabled: the server accepts robot:stop from everyone, also without control or in an error.
-        var stop = PendantUi.Button(bar, "STOP", 150, () => StopAll(), PendantUi.Danger, 26);
-        stop.GetComponentInChildren<TMP_Text>().fontStyle = FontStyles.Bold;
+        // Hidden where the real Desk would not have it, see NeedsStopButton; never disabled: the server accepts
+        // robot:stop from everyone, also without control or in an error.
+        _stopButton = PendantUi.Button(bar, "STOP", 150, () => StopAll(), PendantUi.Danger, 26);
+        _stopButton.GetComponentInChildren<TMP_Text>().fontStyle = FontStyles.Bold;
     }
 
     /// <summary>The message bar: what blocks the robot or what just happened, and the way out of a stop or error.</summary>
@@ -900,8 +910,16 @@ public class PendantTablet : MonoBehaviour
         var page = Page(body, "Test");
         var test = PendantUi.Button(PendantUi.Row(page.transform, "Test", 60, 0), "KEEP PRESSED TO TEST", -1, null, Blue, 18);
         var hold = test.gameObject.AddComponent<PendantHoldAction>();
-        hold.pressed = () => StartSequence(true);
-        hold.released = () => { if (Running) StopMotion("Test button released."); };
+        hold.pressed = () =>
+        {
+            TestButtonHeld = true;
+            StartSequence(true);
+        };
+        hold.released = () =>
+        {
+            TestButtonHeld = false;
+            if (Running) StopMotion("Test button released.");
+        };
         PendantUi.Button(PendantUi.Row(page.transform, "One", 38, 0), "Run one block", -1, () => StartSequence(false), SideRow, 16);
         PendantUi.Button(PendantUi.Row(page.transform, "First", 38, 0), "Back to the first block", -1, () => _runner.Rewind(), SideRow, 16);
         RunnerLabel(page.transform);
@@ -1015,9 +1033,12 @@ public class PendantTablet : MonoBehaviour
         var error = state?.Mode == "error";
         var physical = GhostParts.IsPhysical(description);
         _recoverButton.gameObject.SetActive(error && !physical);
-        _resetButton.gameObject.SetActive(_jogger.StopLatched);
         _safety ??= GetComponent<PendantSafety>();
         var deviceHeld = _safety != null && (_safety.EStopPressed || _safety.StoppedByOperator);
+        var needsStop = NeedsStopButton(description);
+        _stopButton.gameObject.SetActive(needsStop);
+        // Without STOP only the emergency stop sets the latch, and releasing that clears it.
+        _resetButton.gameObject.SetActive(_jogger.StopLatched && (needsStop || !deviceHeld));
         _resetButton.interactable = !deviceHeld;
         if (_safety != null)
         {
@@ -1058,6 +1079,14 @@ public class PendantTablet : MonoBehaviour
             ShowNotice(recent ? _jogger.Message : Running ? _runner.Message : Hint(physical), false);
         }
     }
+
+    /// <summary>
+    /// The real Desk has no STOP that is always there, so a virtual robot has none either: students learn to let go of
+    /// the enabling device. It stays wherever letting go might not be enough: on a physical robot, before the robot is
+    /// known, and in a lab that does not require the enabling device.
+    /// </summary>
+    private bool NeedsStopButton(RobotDescriptionOut description) =>
+        description == null || GhostParts.IsPhysical(description) || _safety == null || !_safety.EnablingRequired;
 
     private void ShowNotice(string text, bool problem)
     {
@@ -1349,17 +1378,33 @@ public class PendantTablet : MonoBehaviour
 
         var target = PendantSequenceRunner.TargetFor(pose, _previewLinear, out _);
         HideGhost();
-        _moving = true;
         PendantLog.Log($"Go sent: {pose.name} ({(_previewLinear ? "linear" : "joints")}), speed {_jogger.speed:0.00}; " +
                        PendantLog.Pose(_session));
-        var ack = await _session.MoveRobot(target, _jogger.speed);
-        _moving = false;
+        var ack = await Move(target, _jogger.speed);
         if (this == null) return;
         PendantLog.Log(ack.Ok ? $"Go answer {PendantLog.Result(ack.Result)}" : $"Go not accepted: {ack.Error}");
         if (ack.Ok && ack.Result != null && ack.Result.Status == RobotResultStatusEnum.Accepted) _goId = ack.Result.Id;
         if (!ack.Ok) _jogger.Say(ack.Error);
         else if (ack.Result?.Status == RobotResultStatusEnum.Rejected) _jogger.Say(PendantJogger.Describe(ack.Result));
         else _jogger.Say($"Moving to {pose.name}.");
+    }
+
+    /// <summary>
+    /// Sends one move that letting go stops from the first moment (<see cref="StopMotion"/>), also before robot:state
+    /// says that the robot moves. The caller has checked <see cref="PendantJogger.Blocker"/>.
+    /// </summary>
+    private async Task<SessionClient.RobotAck> Move(RobotTargetIn target, double speed)
+    {
+        _moving = true;
+        try
+        {
+            return await _session.MoveRobot(target, speed);
+        }
+        finally
+        {
+            _moving = false;
+            _moveSent = Time.unscaledTime;
+        }
     }
 
     private void HideGhost()
@@ -1444,6 +1489,23 @@ public class PendantTablet : MonoBehaviour
         _taskPage = _store.Program.currentTask / TaskRows;
         TaskChanged();
         _jogger.Say($"{task.name} is ready.");
+    }
+
+    /// <summary>
+    /// Puts a small task on the timeline for a lesson: the arm turns to and fro around its base, away from the tablet,
+    /// which stands on the robot's left. False when that is not possible yet, or on a physical robot.
+    /// </summary>
+    public bool OpenPracticeTask()
+    {
+        var q = _session != null ? _session.RobotState?.Q : null;
+        if (_store == null || q == null || q.Count == 0 || Running || GhostParts.IsPhysical(_session.RobotDescription)) return false;
+
+        List<double> Turned(double degrees) => new(q) { [0] = PendantMath.Rad(degrees) };
+        var (a, b) = (("Practice A", Turned(0)), ("Practice B", Turned(-50)));
+        _store.OpenPractice("Practice", new[] { a, b, a, b, a, b });
+        _taskPage = _store.Program.currentTask / TaskRows;
+        TaskChanged();
+        return true;
     }
 
     private void AskRenameTask()
@@ -1716,7 +1778,8 @@ public class PendantTablet : MonoBehaviour
     {
         if (_session == null || _jogger == null || _runner == null) return;
         var sequence = _runner.State != PendantSequenceRunner.RunState.Idle;
-        var commanded = sequence || _moving || _jogger.StepActive || _session.RobotState?.Mode == "moving";
+        var commanded = sequence || _moving || Time.unscaledTime - _moveSent < MoveSettles || _jogger.StepActive ||
+                        _session.RobotState?.Mode == "moving";
         if (!commanded && !_jogger.Holding) return;
 
         _jogger.ReleaseAll($"enabling device: {why}");

@@ -209,11 +209,12 @@ public class PendantJogger : MonoBehaviour
     public string Blocker(bool motion = true)
     {
         if (_session == null) return "Not in a session.";
+        _safety ??= GetComponent<PendantSafety>();
+        if (_safety != null && _safety.EStopPressed) return _safety.MotionBlocker(); // before the latch it also sets
         if (StopLatched) return LatchedReason;
         if (motion)
         {
             if (JointsLocked) return "The joints are locked: switch Joints to Unlocked first.";
-            _safety ??= GetComponent<PendantSafety>();
             var device = _safety != null ? _safety.MotionBlocker() : null;
             if (device != null) return device;
         }
