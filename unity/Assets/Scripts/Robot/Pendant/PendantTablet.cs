@@ -1064,10 +1064,12 @@ public class PendantTablet : MonoBehaviour
     private string Hint(bool physical)
     {
         var blocker = _jogger.Blocker();
+        // A person holds the lab's stop device; the tablet's STOP is a controlled stop, not an emergency stop.
+        if (physical) return $"{blocker ?? "Enabled: the robot can move."} Keep the stop device in someone's hand.";
         if (blocker == null) return "Enabled: the robot can move.";
         var released = _safety != null && !_safety.EStopPressed && _safety.EnablingRequired &&
                        _safety.Enable == PendantSafety.EnableState.Released && blocker == _safety.MotionBlocker();
-        return released && DesktopControls.Active && !physical
+        return released && DesktopControls.Active
             ? "Hold Space (the enabling device) while you move the robot."
             : blocker;
     }

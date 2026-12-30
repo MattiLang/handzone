@@ -53,7 +53,7 @@ public class RobotGripperPanel : MonoBehaviour
     public bool objectWidthKnown;
 
     [Tooltip("On-screen panel with the gripper buttons, for testing without a VR UI.")]
-    public bool showDebugPanel = true;
+    public bool showDebugPanel;
 
     public Status CurrentStatus { get; private set; } = Status.WaitingForRobot;
     public string Message { get; private set; } = "Waiting for the robot.";

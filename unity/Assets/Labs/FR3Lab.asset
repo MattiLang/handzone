@@ -14,8 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   id: fr3
   displayName: Franka Research 3 lab
-  description: Work with the Franka Research 3, a 7-axis arm with a two-finger gripper. Plan
-    moves with a ghost target before the robot executes them.
+  description: Work with the Franka Research 3, a 7-axis arm with a two-finger gripper. Move
+    it and build tasks on its own tablet.
   thumbnail: {fileID: 0}
   robotModel: franka_research_3
   virtualModel: franka_research_3

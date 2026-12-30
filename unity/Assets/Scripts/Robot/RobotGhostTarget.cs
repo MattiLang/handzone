@@ -82,7 +82,7 @@ public class RobotGhostTarget : MonoBehaviour
     public bool drawPath = true;
 
     [Tooltip("On-screen panel with the status and Execute / Stop buttons, for testing without a VR UI.")]
-    public bool showDebugPanel = true;
+    public bool showDebugPanel;
 
     public Status CurrentStatus { get; private set; } = Status.WaitingForRobot;
     public string Message { get; private set; } = "Waiting for the robot.";
@@ -141,6 +141,18 @@ public class RobotGhostTarget : MonoBehaviour
         if (_session.RobotDescription != null) HandleDescription(_session.RobotDescription);
     }
 
+    /// <summary>Switched off: the ghost, the path and the handle go too; they are placed again at the TCP next time.</summary>
+    private void OnDisable()
+    {
+        // Leaving the lab takes everything with it.
+        if (!gameObject.activeInHierarchy || !gameObject.scene.isLoaded) return;
+        if (_ghost != null) _ghost.Visible = false;
+        if (handle != null) handle.gameObject.SetActive(false);
+        _handlePlaced = false;
+        _preview = null;
+        _confirmUntil = 0;
+    }
+
     private void OnDestroy()
     {
         _ghost?.Destroy();
@@ -196,7 +208,7 @@ public class RobotGhostTarget : MonoBehaviour
 
         var ack = await _session.PreviewRobot(target);
         _inFlight = false;
-        if (this == null) return;
+        if (this == null || !isActiveAndEnabled) return;
 
         if (!ack.Ok)
         {

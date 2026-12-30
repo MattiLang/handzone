@@ -27,6 +27,24 @@ public static class HandzoneBuild
         return !EditorApplication.isPlayingOrWillChangePlaymode;
     }
 
+    private const string PlanningMenu = "HANDZONe/Show FR3 Planning Tools (developers)";
+
+    /// <summary>The ghost target, the waypoint path and the test panels, for the current robot session only.</summary>
+    [MenuItem(PlanningMenu)]
+    private static void TogglePlanningTools()
+    {
+        var tools = PlanningTools.Instance;
+        if (tools != null) tools.SetDeveloper(!tools.Developer);
+    }
+
+    [MenuItem(PlanningMenu, true)]
+    private static bool ShowPlanningCheckmark()
+    {
+        var tools = EditorApplication.isPlaying ? PlanningTools.Instance : null;
+        Menu.SetChecked(PlanningMenu, tools != null && tools.Developer);
+        return tools != null;
+    }
+
     [MenuItem("HANDZONe/Build Desktop App (test)")]
     public static void BuildDesktopApp()
     {

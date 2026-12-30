@@ -78,7 +78,7 @@ public class RobotPosePath : MonoBehaviour
     public Color refusedColour = new(1f, 0.15f, 0.1f, 0.6f);
 
     [Tooltip("On-screen panel with the waypoints and Execute / Stop buttons, for testing without a VR UI.")]
-    public bool showDebugPanel = true;
+    public bool showDebugPanel;
 
     /// <summary>The driver's limit for one pose_path.</summary>
     public const int MaxWaypoints = 50;
@@ -163,6 +163,26 @@ public class RobotPosePath : MonoBehaviour
         _session.OnRobotDescription += HandleDescription;
         _session.OnRobotResult += HandleResult;
         if (_session.RobotDescription != null) HandleDescription(_session.RobotDescription);
+    }
+
+    private void OnEnable() => ShowWaypoints(true);
+
+    /// <summary>Switched off: the plan and the waypoints are hidden; the waypoints come back when it is switched on.</summary>
+    private void OnDisable()
+    {
+        // Leaving the lab takes everything with it.
+        if (!gameObject.activeInHierarchy || !gameObject.scene.isLoaded) return;
+        HidePlan();
+        ShowWaypoints(false);
+        _preview = null;
+        _previewPoses = null;
+        _confirmUntil = 0;
+    }
+
+    private void ShowWaypoints(bool visible)
+    {
+        foreach (var w in _waypoints)
+            if (w.Handle != null) w.Handle.gameObject.SetActive(visible);
     }
 
     private void OnDestroy()
@@ -330,7 +350,7 @@ public class RobotPosePath : MonoBehaviour
 
         var ack = await _session.PreviewRobot(target);
         _inFlight = false;
-        if (this == null) return;
+        if (this == null || !isActiveAndEnabled) return;
         // The session became physical while planning a straight segment: Update shows why, keep no plan.
         if (BlockedStraightWaypoint() >= 0) return;
 
