@@ -19,11 +19,11 @@
 
 // import dependencies
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import express from 'express'
-import { lucia } from '@/server/db/auth'
-import { prisma } from '@/server/db'
-import { session } from '..'
 
 // import types
 import type { Server } from 'node:http'
@@ -40,6 +40,15 @@ describe('changing the status of a booking', () => {
 	let updates: unknown[] = []
 
 	before(async () => {
+		// the server modules read their configuration on import
+		Object.assign(process.env, {
+			URL: 'http://localhost', DOCKER_NETWORK: 'none', DATABASE_URL: 'postgresql://unused@localhost/unused',
+			OAUTH_CLIENT_ID: 'unused', OAUTH_CLIENT_SECRET: 'unused', LOGS_PATH: mkdtempSync(join(tmpdir(), 'handzone-logs-')),
+		})
+		const { lucia } = await import('@/server/db/auth')
+		const { prisma } = await import('@/server/db')
+		const { session } = await import('..')
+
 		Object.defineProperty(lucia, 'validateSession', {
 			value: async (id: string) => users[id]
 				? { session: { id, userId: id, fresh: false }, user: users[id] }
