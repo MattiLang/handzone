@@ -55,10 +55,12 @@ next.prepare().then(() => {
 		const instance = server.listen(env.PORT, () => {
 			logger.info(`Server is running on http://localhost:${env.PORT}`)
 
-			// start the docker manager
+			// start a first virtual robot; without it (e.g. no URSim image) the server keeps running
 			if (docker.enabled) docker.requestVirtualRobot().then(robot => {
 				logger.debug('Virtual Robot:', env.DOCKER.OPTIONS.host, robot.Config.Labels['slot'])
-				robots.connectVirtualRobot(robot, 'sandbox')
+				return robots.connectVirtualRobot(robot, 'sandbox')
+			}).catch(e => {
+				logger.error('Could not start the first virtual robot, continuing without it', { error: e })
 			})
 
 			// attach the socket.io server
