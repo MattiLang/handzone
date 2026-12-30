@@ -33,7 +33,7 @@ using UnityEngine.XR.Interaction.Toolkit.Interactors;
 /// <item>Press: poke the mushroom with a hand, select it (ray or grab) while it is up, or pull the trigger while
 /// holding the housing. It latches down.</item>
 /// <item>Release: select the pressed mushroom and twist the hand about the mushroom's axis by
-/// <see cref="releaseTwistDegrees"/>. It springs up; the robot still waits for Unlock on the pendant.</item>
+/// <see cref="releaseTwistDegrees"/>. It springs up; the joints stay locked until they are unlocked on the pendant.</item>
 /// </list>
 /// </summary>
 public class EmergencyStopDevice : TetheredDevice
@@ -50,6 +50,7 @@ public class EmergencyStopDevice : TetheredDevice
     private Transform _mushroom;
     private Vector3 _mushroomUp;
     private XRSimpleInteractable _mushroomInteractable;
+    private Collider _mushroomCollider;
 
     // the twist in progress: who holds the pressed mushroom and how their hand was turned at the start
     private IXRSelectInteractor _twister;
@@ -77,7 +78,7 @@ public class EmergencyStopDevice : TetheredDevice
             new Vector3(0.045f, 0.009f, 0.045f), red);
         DeviceParts.Part(PrimitiveType.Cylinder, mushroom.transform, "Stem", new Vector3(0, -0.01f, 0),
             new Vector3(0.022f, 0.008f, 0.022f), red);
-        DeviceParts.Box(mushroom, new Vector3(0, -0.004f, 0), new Vector3(0.05f, 0.024f, 0.05f));
+        _mushroomCollider = DeviceParts.Box(mushroom, new Vector3(0, -0.004f, 0), new Vector3(0.05f, 0.024f, 0.05f));
         mushroom.AddComponent<EmergencyStopPoke>().device = this;
         _mushroom = mushroom.transform;
 
@@ -106,6 +107,12 @@ public class EmergencyStopDevice : TetheredDevice
     protected override void Update()
     {
         base.Update();
+        if (DesktopControls.Clicked(_mushroomCollider)) // no hand to push or twist it
+        {
+            if (Pressed) Release();
+            else Press("mouse");
+        }
+
         if (_twister == null || !Pressed) return;
 
         // The hand's turn since the twist began, about the mushroom's axis (swing-twist decomposition).
@@ -154,7 +161,7 @@ public class EmergencyStopDevice : TetheredDevice
         if (_safety != null) _safety.SetEStop(true);
     }
 
-    /// <summary>The mushroom springs up. The pendant still needs Unlock before the robot moves.</summary>
+    /// <summary>The mushroom springs up. The joints must still be unlocked before the robot moves.</summary>
     [ContextMenu("Release (twist)")]
     public void Release()
     {

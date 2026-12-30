@@ -99,15 +99,15 @@ public class MenuController : MonoBehaviour
     /// </summary>
     public void Awake()
     {
-        if (_instance == null)
-        {
-            _instance = this;
-            DontDestroyOnLoad(gameObject);
-        }
-        else if (_instance != this)
+        if (_instance != null && _instance != this)
         {
             Destroy(gameObject);
+            return;
         }
+
+        // Also when a menu already asked for Instance before this Awake: else the menus are lost with the first scene.
+        _instance = this;
+        DontDestroyOnLoad(gameObject);
     }
 
     private void Start()
@@ -184,6 +184,8 @@ public class MenuController : MonoBehaviour
         _previousMenu = _menuHistory.Count > 0 ? _menuHistory.Peek() : _currentMenu;
         _currentMenu = menuName;
 
+        if (InSession && _menuDictionary.TryGetValue(menuName, out var shown)) PlaceInFrontOfUser(shown.transform);
+
         foreach (var menu in _menuDictionary)
         {
             SetMenuVisibility(menu.Value, menu.Key == _currentMenu);
@@ -247,22 +249,31 @@ public class MenuController : MonoBehaviour
         GlobalClient.Instance.LeaveSession();
         if (_homePosition.HasValue) transform.position = _homePosition.Value;
         _homePosition = null;
+        transform.localScale = Vector3.one;
         HideMenu(); // so the main menu rebuilds its choices when it is shown again
         ChangeMenu(MenuName.Main, false);
     }
 
+    private const float FullSizeDistance = 1.2f; // [m]
+    private const float CloseDistance = 0.36f; // before the tablet, which is 0.42 m away in Pendant view
     private Vector3? _homePosition;
 
     /// <summary>
-    /// The menus stand still at their place in the MainMenu scene; in a session they come to the user.
+    /// The menus stand still at their place in the MainMenu scene; in a session they come to the user. On a monitor, and
+    /// in front of a tablet, they come closer and are smaller to match: they look the same, and nothing hides them.
     /// </summary>
-    private void PlaceInFrontOfUser(Transform menu, float distance = 1.2f)
+    private void PlaceInFrontOfUser(Transform menu)
     {
         var viewer = Camera.main;
         if (viewer == null || menu == null) return;
         _homePosition ??= transform.position;
+        var close = DesktopControls.Active || PendantView.HidingCount > 0;
+        var distance = close ? Mathf.Max(CloseDistance, viewer.nearClipPlane + 0.05f) : FullSizeDistance;
+        transform.localScale = Vector3.one * (distance / FullSizeDistance);
         var ahead = Vector3.ProjectOnPlane(viewer.transform.forward, Vector3.up).normalized;
         if (ahead == Vector3.zero) return;
+        // Close by, also where the user looks: a page above the view would seem not to open.
+        if (close) ahead = (ahead + Vector3.up * Mathf.Clamp(viewer.transform.forward.y, -0.5f, 0.5f)).normalized;
         transform.position += viewer.transform.position + ahead * distance - menu.position;
     }
 
@@ -337,7 +348,6 @@ public class MenuController : MonoBehaviour
     {
         if (InSession)
         {
-            if (mainMenu) PlaceInFrontOfUser(mainMenu.transform);
             ChangeMenu(MenuName.Main, false);
             return;
         }

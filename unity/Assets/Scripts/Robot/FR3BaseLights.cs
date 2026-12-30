@@ -25,23 +25,11 @@ using UnityEngine;
 #endregion
 
 /// <summary>
-/// The FR3's status lights on both sides of the base, after the Hardware Manual FR3 Arm v2.1 (R02210/1.3/EN),
-/// chapter 9 "Robot LED Indicator System": six colours, static or flashing (slow ~0.6 Hz, fast ~2 Hz), the most
-/// critical state shown. The lights are the base mesh's own LED panels (the part with material
-/// <see cref="ledMaterialName"/>, a tilted strip on each side of the base towards the first joint); they are
+/// The FR3's status lights on both sides of the base, after Franka's Operating Manual 5.10 (R02216/1.3/EN), chapter 13
+/// "Robot LED Indicator System": a colour that is static or flashes slowly (~0.6 Hz) or fast (~2 Hz), the most critical
+/// state shown. <see cref="FR3LightRules"/> says which. The lights are the base mesh's own LED panels (the part with
+/// material <see cref="ledMaterialName"/>, a tilted strip on each side of the base towards the first joint); they are
 /// recoloured, and a thin glowing fill can be laid on each panel.
-/// The twin can only show what the driver reports (robot:state mode), so Desk-only states (booting, brakes,
-/// updates, Desk's execution countdown) are not shown, except "booting" before the first state.
-/// <list type="table">
-/// <item>no robot state yet: white, slow flashing (manual: booting)</item>
-/// <item>disconnected: red, static (manual: loss of communication is a solid red)</item>
-/// <item>error: red, slow flashing (manual: safety violation or application error)</item>
-/// <item>user_stopped or the virtual e-stop pressed: blue, slow flashing (manual: execution interrupted, awaiting
-/// feedback). NOT in the manual's table for a pressed stop device: check on the real robot.</item>
-/// <item>idle, moving, jogging, guiding: green, static (manual: task executing autonomously). The real FR3 turns
-/// green as soon as FCI is activated and stays green during motion; the driver reports these modes only then.
-/// Guiding is assumed the same (not yet seen on the robot).</item>
-/// </list>
 /// </summary>
 public class FR3BaseLights : MonoBehaviour
 {
@@ -50,6 +38,15 @@ public class FR3BaseLights : MonoBehaviour
         Static,
         SlowFlashing,
         FastFlashing
+    }
+
+    public enum Light
+    {
+        White,
+        Blue,
+        Green,
+        Yellow,
+        Red
     }
 
     [Header("The base mesh's LED panels")]
@@ -76,7 +73,6 @@ public class FR3BaseLights : MonoBehaviour
     public Color green = new(0.0f, 0.70f, 0.30f);
     public Color yellow = new(1f, 0.95f, 0.0f);
     public Color red = new(1f, 0.05f, 0.05f);
-    public Color magenta = new(0.90f, 0.55f, 0.85f);
 
     [Tooltip("Brightness of a flashing light in its off phase.")]
     [Range(0f, 1f)] public float offLevel = 0.12f;
@@ -87,11 +83,16 @@ public class FR3BaseLights : MonoBehaviour
     /// <summary>The colour shown now, flashing included (the pendant repeats it).</summary>
     public Color Colour { get; private set; } = Color.white;
 
-    private const float SlowHz = 0.6f, FastHz = 2f; // manual 9.3
+    /// <summary>The state shown now; <see cref="Colour"/> also follows the flashing.</summary>
+    public (Light light, Pattern pattern) Current { get; private set; }
+
+    private const float SlowHz = 0.6f, FastHz = 2f; // manual 13.4
     private Material _material;
     private SessionClient _session;
     private PendantSafety _safety;
     private PendantJogger _jogger;
+    private PendantTablet _tablet;
+    private const float LostSeconds = 1f; // without a robot state: the connection is lost
 
     private void Start()
     {
@@ -159,7 +160,9 @@ public class FR3BaseLights : MonoBehaviour
     private void Update()
     {
         if (_material == null) return;
-        var (colour, pattern, meaning) = State();
+        var (light, pattern, meaning) = State();
+        Current = (light, pattern);
+        var colour = ColourOf(light);
         var on = pattern switch
         {
             Pattern.SlowFlashing => Mathf.Repeat(Time.unscaledTime * SlowHz, 1f) < 0.5f,
@@ -167,40 +170,104 @@ public class FR3BaseLights : MonoBehaviour
             _ => true
         };
         _material.color = Colour = on ? colour : colour * offLevel;
-        Showing = $"{Name(colour)} {pattern}: {meaning}";
+        Showing = $"{light} {pattern}: {meaning}";
     }
 
-    /// <summary>The most critical state first (manual 9.4).</summary>
-    private (Color, Pattern, string) State()
+    private (Light, Pattern, string) State()
     {
         _session ??= SessionClient.Instance;
         var state = _session != null ? _session.RobotState : null;
-        if (state == null || string.IsNullOrEmpty(state.Mode)) return (white, Pattern.SlowFlashing, "booting / no robot state yet");
-
         if (_safety == null) _safety = GetComponentInChildren<PendantSafety>(true);
-        var stopPressed = state.Mode == "user_stopped" || (_safety != null && _safety.EStopPressed);
         if (_jogger == null) _jogger = GetComponentInChildren<PendantJogger>(true);
-        var locked = _jogger != null && _jogger.JointsLocked;
-        return state.Mode switch
+        if (_tablet == null) _tablet = GetComponentInChildren<PendantTablet>(true);
+        return FR3LightRules.Choose(new FR3LightRules.Robot
         {
-            "disconnected" => (red, Pattern.Static, "loss of communication"),
-            "error" => (red, Pattern.SlowFlashing, "safety violation or application error"),
-            _ when stopPressed => (blue, Pattern.SlowFlashing, "stop device pressed: execution interrupted"),
-            "idle" when locked => (yellow, Pattern.Static, "joints locked on the pendant"),
-            // With FCI active the real FR3 shows a steady green the whole time, moving or not (seen on fr3-lab;
-            // manual: green static, task executing autonomously). The driver only reports these while it controls
-            // the robot over FCI.
-            "idle" or "moving" or "jogging" or "guiding" => (green, Pattern.Static, "FCI active: task executing"),
-            _ => (yellow, Pattern.SlowFlashing, $"unknown mode {state.Mode}: check the UI")
-        };
+            Mode = state?.Mode,
+            Lost = state != null && Time.unscaledTime - _session.RobotStateTime > LostSeconds,
+            Physical = _session != null && GhostParts.IsPhysical(_session.RobotDescription),
+            EmergencyStop = _safety != null && _safety.EStopPressed,
+            Stopped = _jogger != null && _jogger.StopLatched,
+            JointsLocked = _jogger != null && _jogger.JointsLocked,
+            Enabled = _safety != null && _safety.Enable == PendantSafety.EnableState.Enabled,
+            JogStep = _jogger != null && _jogger.StepActive,
+            Execution = _tablet != null && _tablet.InExecution,
+            TaskRunning = _tablet != null && _tablet.TaskRunning
+        });
     }
 
-    private string Name(Color c) =>
-        c == white ? "white" : c == blue ? "blue" : c == green ? "green" : c == yellow ? "yellow" : c == red ? "red" :
-        c == magenta ? "magenta" : "colour";
+    private Color ColourOf(Light light) => light switch
+    {
+        Light.Blue => blue,
+        Light.Green => green,
+        Light.Yellow => yellow,
+        Light.Red => red,
+        _ => white
+    };
 
     private void OnDestroy()
     {
         if (_material != null) Destroy(_material);
+    }
+}
+
+/// <summary>
+/// Which light the FR3 shows, by the manual's table (13.6). Left out: what HANDZONe cannot know or do (updating, brakes
+/// opening, the countdown before a task, assist mode, conflicting inputs).
+/// </summary>
+public static class FR3LightRules
+{
+    public struct Robot
+    {
+        /// <summary>The mode in robot:state; null before the first one.</summary>
+        public string Mode;
+
+        public bool Lost, Physical;
+
+        /// <summary>The virtual emergency stop is pressed.</summary>
+        public bool EmergencyStop;
+
+        /// <summary>STOP on the tablet, until Reset.</summary>
+        public bool Stopped;
+
+        public bool JointsLocked;
+
+        /// <summary>The enabling device is held halfway.</summary>
+        public bool Enabled;
+
+        /// <summary>A jog in steps: a move to the robot, but not a task.</summary>
+        public bool JogStep;
+
+        /// <summary>The tablet is in EXEC, not PROG.</summary>
+        public bool Execution;
+
+        public bool TaskRunning;
+    }
+
+    /// <summary>The most critical state first (13.5).</summary>
+    public static (FR3BaseLights.Light, FR3BaseLights.Pattern, string) Choose(Robot robot)
+    {
+        const FR3BaseLights.Pattern steady = FR3BaseLights.Pattern.Static, slow = FR3BaseLights.Pattern.SlowFlashing;
+
+        if (string.IsNullOrEmpty(robot.Mode)) return (FR3BaseLights.Light.White, slow, "booting, no robot state yet");
+        if (robot.Lost || robot.Mode == "disconnected")
+            return (FR3BaseLights.Light.Red, steady, "loss of communication");
+        if (robot.Mode == "error")
+            return (FR3BaseLights.Light.Red, slow, "safety violation or application error");
+        // The Product Manual (R02210/1.5.2, 11.1): flashing red, then check whether the emergency stop is pressed.
+        if (robot.EmergencyStop) return (FR3BaseLights.Light.Red, slow, "emergency stop pressed");
+        if (robot.Stopped || robot.Mode == "user_stopped")
+            return (FR3BaseLights.Light.Blue, slow, "interrupted, waiting for the user");
+
+        // Over FCI the real FR3 is green the whole time, moving or not (seen on fr3-lab).
+        if (robot.Physical) return (FR3BaseLights.Light.Green, steady, "FCI active");
+
+        if (robot.TaskRunning || (robot.Mode == "moving" && !robot.JogStep))
+            return (FR3BaseLights.Light.Green, steady, "task executing");
+        if (robot.Execution)
+            return (FR3BaseLights.Light.Blue, steady, robot.JointsLocked ? "stopped, joints locked" : "ready to execute");
+        if (robot.JointsLocked) return (FR3BaseLights.Light.Yellow, steady, "joints locked");
+        // The Product Manual, 13.3.4: idle is white, and pressing the enabling device ("Test & Jog") makes it blue.
+        if (robot.Enabled) return (FR3BaseLights.Light.Blue, steady, "enabled, ready to test or jog");
+        return (FR3BaseLights.Light.White, steady, "idle or programming");
     }
 }

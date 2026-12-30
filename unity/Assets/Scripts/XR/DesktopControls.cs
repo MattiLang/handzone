@@ -99,11 +99,30 @@ public class DesktopControls : MonoBehaviour
         Active && Application.isFocused && Keyboard.current != null && Keyboard.current.spaceKey.isPressed &&
         !MenuController.AnyMenuOpen && RobotIsSimulated && !_instance.Typing();
 
-    /// <summary>Looks straight ahead, e.g. before the pendant view places the user in front of the tablet.</summary>
-    public static void LookLevel()
+    private const float ClickReach = 3f; // m
+    private static readonly List<RaycastResult> UnderMouse = new();
+
+    /// <summary>
+    /// Whether the mouse clicked on this part of a simulated robot's equipment in this frame. A tablet or lesson card
+    /// in front of it gets the click instead.
+    /// </summary>
+    public static bool Clicked(Collider target)
+    {
+        var mouse = Mouse.current;
+        if (!Active || mouse == null || !mouse.leftButton.wasPressedThisFrame || target == null) return false;
+        if (!Application.isFocused || MenuController.AnyMenuOpen || !RobotIsSimulated) return false;
+        var position = mouse.position.ReadValue();
+        if (!target.Raycast(_instance._camera.ScreenPointToRay(position), out _, ClickReach)) return false;
+        if (EventSystem.current == null) return true;
+        EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = position }, UnderMouse);
+        return !UnderMouse.Exists(hit => hit.module is UnityEngine.UI.GraphicRaycaster);
+    }
+
+    /// <summary>Looks straight ahead, or down by an angle, e.g. when the user is placed in front of the tablet.</summary>
+    public static void LookLevel(float down = 0)
     {
         if (!Active) return;
-        _instance._pitch = 0;
+        _instance._pitch = Mathf.Clamp(down, -MaxPitch, MaxPitch);
         _instance.PlaceHead();
     }
 

@@ -120,6 +120,37 @@ public class PendantView : MonoBehaviour
         else Enter();
     }
 
+    /// <summary>
+    /// Puts the user on their feet in front of the tablet, looking at the point <paramref name="above"/> metres over
+    /// its centre. Unlike Pendant view they can walk away. Nothing happens while Pendant view is on.
+    /// </summary>
+    public void StandInFront(float distance, float above)
+    {
+        var origin = FindFirstObjectByType<XROrigin>();
+        if (Active || origin == null || origin.Camera == null) return;
+
+        ScreenPose(out var position, out var rotation);
+        var facing = Flat(rotation * Vector3.forward).normalized;
+        if (facing == Vector3.zero) return;
+
+        var eye = position - facing * distance;
+        DesktopControls.LookLevel();
+        eye.y = origin.Camera.transform.position.y; // the feet stay on the floor
+        origin.MatchOriginUpCameraForward(Vector3.up, facing);
+        origin.MoveCameraToWorldLocation(eye);
+        DesktopControls.LookLevel(Mathf.Atan2(eye.y - position.y - above, distance) * Mathf.Rad2Deg);
+        PendantLog.Log($"placed in front of the tablet: {distance:0.00} m away, eyes " +
+                       $"{eye.y - position.y:0.00} m above its centre");
+    }
+
+    /// <summary>The tablet where it is now; its home pose while it is in a hand.</summary>
+    private void ScreenPose(out Vector3 position, out Quaternion rotation)
+    {
+        var held = _tabletGrab != null && _tabletGrab.isSelected && _home != null;
+        position = held ? _home.TransformPoint(_homePosition) : transform.position;
+        rotation = held ? _home.rotation * _homeRotation : transform.rotation;
+    }
+
     // ---------------------------------------------------------------- entering
 
     private void Enter()
@@ -134,10 +165,7 @@ public class PendantView : MonoBehaviour
 
         _jogger?.ReleaseAll("pendant view entered");
 
-        // The tablet where it is now; its home pose while it is in a hand.
-        var held = _tabletGrab != null && _tabletGrab.isSelected;
-        var screenPosition = held && _home != null ? _home.TransformPoint(_homePosition) : transform.position;
-        var screenRotation = held && _home != null ? _home.rotation * _homeRotation : transform.rotation;
+        ScreenPose(out var screenPosition, out var screenRotation);
         var robotBase = _tablet != null && _tablet.twin != null ? _tablet.twin.baseLink : null;
 
         // The screen is read looking along its +z: the eyes go back along it, square to the screen.

@@ -252,6 +252,7 @@ public abstract class TetheredDevice : MonoBehaviour
         _cable.positionCount = CablePoints;
         _cable.widthMultiplier = cableWidth;
         _cable.numCapVertices = 2;
+        _cable.numCornerVertices = 2;
         _cable.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         _cable.receiveShadows = false;
         _cable.sharedMaterial = DeviceParts.Unlit(cableColour);
@@ -281,7 +282,8 @@ public abstract class TetheredDevice : MonoBehaviour
             var down = plug + Anchor.forward * 0.055f;
             down.y = Surfaces.SurfaceHeight(down) + r;
             var bend = Vector3.Lerp(lead, down, 0.5f) + Anchor.forward * 0.01f;
-            Surfaces.Route(down, CableExit.position, r, _route);
+            var device = CableExit.position;
+            Surfaces.Route(down, Anchor.forward, device, device - transform.position, r, _route);
             _route.InsertRange(0, new[] { plug, lead, bend });
             _cable.positionCount = _route.Count;
             for (var i = 0; i < _route.Count; i++) _cable.SetPosition(i, _route[i]);
@@ -357,79 +359,51 @@ public class LabSurfaces
     /// <summary>World height of the surface under a world point: the highest table top below it, else the floor.</summary>
     public float SurfaceHeight(Vector3 world)
     {
-        var p = RobotFrame.PositionToRobot(_base.InverseTransformPoint(world));
+        var p = Robot(world);
+        return _base.TransformPoint(RobotFrame.ToUnity(p.x, p.y, SurfaceZ(p))).y;
+    }
+
+    /// <summary>The same in the robot base frame.</summary>
+    private float SurfaceZ(Vector3 p)
+    {
         var z = FloorZ;
         foreach (var top in _tops)
-            if (p[0] >= top.xMin && p[0] <= top.xMax && p[1] >= top.yMin && p[1] <= top.yMax &&
-                p[2] >= top.z - 0.02f && top.z > z)
+            if (p.x >= top.xMin && p.x <= top.xMax && p.y >= top.yMin && p.y <= top.yMax &&
+                p.z >= top.z - 0.02f && top.z > z)
                 z = top.z;
-        return _base.TransformPoint(RobotFrame.ToUnity(p[0], p[1], z)).y;
+        return z;
     }
 
     // ---------------------------------------------------------------- cable route
 
     /// <summary>
-    /// The path of a cable from its connector to a device (world points), lying on things rather than through them:
-    /// across the table top it starts on to that table's nearest edge, over the edge down to the floor, along the floor
-    /// (under the tables), and up the edge of the table the device is on (nearest the device) and over that edge;
-    /// for a device that is on no table, straight up from the floor below it. The last span, to the device, sags
-    /// and lies on the surface under it. <paramref name="radius"/> keeps the cable on surfaces, not in them.
+    /// The path of a cable (world points) from where it comes to lie after its plug to a device, over the edges of the
+    /// tables they are on (see <see cref="CableRoute"/>). <paramref name="radius"/> keeps it on surfaces, not in them.
     /// </summary>
-    public void Route(Vector3 anchorWorld, Vector3 deviceWorld, float radius, System.Collections.Generic.List<Vector3> points)
+    public void Route(Vector3 startWorld, Vector3 startOut, Vector3 deviceWorld, Vector3 deviceOut, float radius,
+        System.Collections.Generic.List<Vector3> points)
     {
-        points.Clear();
-        var a = Robot(anchorWorld);
-        var d = Robot(deviceWorld);
-        var floor = FloorZ + radius;
-        points.Add(anchorWorld);
+        var start = Robot(startWorld);
+        var device = Robot(deviceWorld);
+        CableRoute.Build(start, FlatDirection(startOut), device, FlatDirection(deviceOut), EdgeNear(start, radius),
+            EdgeNear(device, radius), FloorZ + radius, p => SurfaceZ(p) + radius, points);
+        for (var i = 0; i < points.Count; i++)
+            points[i] = _base.TransformPoint(RobotFrame.ToUnity(points[i].x, points[i].y, points[i].z));
+    }
 
-        var from = TopUnder(a);
-        if (from >= 0)
-        {
-            var top = _tops[from];
-            var (edge, outward) = NearestEdge(top, a);
-            points.Add(World(edge, top.z + radius));
-            points.Add(World(edge + outward * 0.02f, top.z - 0.02f)); // over the edge
-            points.Add(World(edge + outward * 0.03f, floor));
-        }
-        else
-        {
-            points.Add(World(new Vector2(a.x, a.y), floor));
-        }
+    /// <summary>A world direction in the robot base frame, level.</summary>
+    private Vector3 FlatDirection(Vector3 world)
+    {
+        var d = RobotFrame.PositionToRobot(_base.InverseTransformDirection(world));
+        return new Vector3((float)d[0], (float)d[1], 0).normalized;
+    }
 
-        Vector3 spanStart;
-        var to = TopUnder(d);
-        if (to >= 0)
-        {
-            var top = _tops[to];
-            var (edge, outward) = NearestEdge(top, d);
-            var outside = edge + outward * 0.015f;
-            points.Add(World(outside, floor));
-            points.Add(World(outside, top.z + radius)); // up the table's side
-            spanStart = World(edge - outward * 0.02f, top.z + radius); // over the edge onto the top
-        }
-        else
-        {
-            spanStart = World(new Vector2(d.x, d.y), floor);
-        }
-
-        points.Add(spanStart);
-
-        // The last span sags a little (more when the device is held up) and lies on whatever is under it.
-        const int samples = 12;
-        var length = Vector3.Distance(spanStart, deviceWorld);
-        var control = (spanStart + deviceWorld) / 2 + Vector3.down * (0.3f * length);
-        for (var i = 1; i < samples; i++)
-        {
-            var t = i / (float)samples;
-            var u = 1 - t;
-            var p = u * u * spanStart + 2 * u * t * control + t * t * deviceWorld;
-            var surface = SurfaceHeight(p) + radius;
-            if (p.y < surface) p.y = surface;
-            points.Add(p);
-        }
-
-        points.Add(deviceWorld);
+    private CableRoute.Edge? EdgeNear(Vector3 p, float radius)
+    {
+        var top = TopUnder(p);
+        if (top < 0) return null;
+        var (edge, outward) = NearestEdge(_tops[top], p);
+        return new CableRoute.Edge(new Vector3(edge.x, edge.y, _tops[top].z + radius), outward);
     }
 
     private Vector3 Robot(Vector3 world)
@@ -437,8 +411,6 @@ public class LabSurfaces
         var p = RobotFrame.PositionToRobot(_base.InverseTransformPoint(world));
         return new Vector3((float)p[0], (float)p[1], (float)p[2]);
     }
-
-    private Vector3 World(Vector2 xy, float z) => _base.TransformPoint(RobotFrame.ToUnity(xy.x, xy.y, z));
 
     /// <summary>The top whose area contains the point and that it rests on or is above, highest first; -1 if none.</summary>
     private int TopUnder(Vector3 p)

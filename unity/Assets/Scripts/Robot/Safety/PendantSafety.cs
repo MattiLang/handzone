@@ -32,7 +32,7 @@ using UnityEngine;
 /// <item>Enabling device, only when <see cref="EnablingRequired"/> (off by default): motion may only start in
 /// position 1 (<see cref="EnableState.Enabled"/>). Leaving position 1 while something moves stops that motion
 /// (no latch, like the real device). When not required the device only shows its position.</item>
-/// <item>Emergency stop: pressing it is the pendant's STOP and sets its latch; Unlock stays disabled until the
+/// <item>Emergency stop: pressing it is the pendant's STOP and also locks the joints; they cannot be unlocked until the
 /// mushroom is released.</item>
 /// <item>The robot's own "user_stopped" mode (the real robot's devices, later also the simulator's) blocks as well
 /// and is shown as stopped by operator.</item>
@@ -92,10 +92,15 @@ public class PendantSafety : MonoBehaviour
         _tablet = GetComponent<PendantTablet>();
     }
 
+    /// <summary>How the red button comes up again.</summary>
+    public static string ReleaseHint => DesktopControls.Active
+        ? "Click the red button again to release it."
+        : "Grab the red button and twist it to release it.";
+
     /// <summary>Why a motion command may not start now because of the devices, or null.</summary>
     public string MotionBlocker()
     {
-        if (EStopPressed) return "Emergency stop pressed: twist the mushroom to release it, then Unlock.";
+        if (EStopPressed) return $"Emergency stop pressed. {ReleaseHint}";
         if (!EnablingRequired) return null;
         return Enable switch
         {
@@ -149,13 +154,13 @@ public class PendantSafety : MonoBehaviour
         if (wasEnabled && EnablingRequired && _tablet != null) _tablet.StopMotion(why);
     }
 
-    /// <summary>The emergency stop was pressed (latches the pendant's STOP) or released (Unlock is allowed again).</summary>
+    /// <summary>The emergency stop was pressed (stops the robot and locks the joints) or released (they can be unlocked again).</summary>
     public void SetEStop(bool pressed)
     {
         if (pressed == EStopPressed) return;
         EStopPressed = pressed;
         if (_tablet == null) return;
-        if (pressed) _tablet.StopAll("Emergency stop pressed.");
-        else _tablet.Say("Emergency stop released. Press Unlock to move the robot again.");
+        if (pressed) _tablet.EmergencyStopPressed();
+        else _tablet.EmergencyStopReleased();
     }
 }

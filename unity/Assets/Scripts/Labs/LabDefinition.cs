@@ -66,6 +66,10 @@ public class LabDefinition : ScriptableObject
     public bool offerVirtualRobot = true;
     public bool offerRealRobot = true;
     public bool offerTutorial;
+
+    [Tooltip("The hands-on lessons on the Tutorial page, in order (see Lesson), e.g. fr3-know-your-robot. They run on the student's own virtual robot. Empty: the page shows the recorded UR tutorials.")]
+    public List<string> lessons = new();
+
     public bool offerExercises;
 
     [Header("Scene")]
@@ -80,6 +84,9 @@ public class LabDefinition : ScriptableObject
 
     /// <summary>True when Virtual robot starts a simulator of <see cref="virtualModel"/> per student (virtual:robot).</summary>
     public bool UsesVirtualModel => !string.IsNullOrEmpty(virtualModel);
+
+    /// <summary>True when the Tutorial page shows hands-on lessons instead of the recorded tutorials.</summary>
+    public bool HasLessons => lessons.Count > 0 && UsesVirtualModel;
 
     /// <summary>True when the server's own virtual session (not a named robot) backs Virtual robot.</summary>
     public bool UsesServerVirtualSession => !UsesVirtualModel && string.IsNullOrEmpty(virtualRobot);

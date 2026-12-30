@@ -12,6 +12,7 @@ GameObject:
   - component: {fileID: 7712450938124467301}
   - component: {fileID: 5530192847716230418}
   - component: {fileID: 6120483357719402581}
+  - component: {fileID: 7203945816620371948}
   m_Layer: 0
   m_Name: FR3Lab
   m_TagString: Untagged
@@ -98,6 +99,18 @@ MonoBehaviour:
   ghostTarget: {fileID: 382361159129385528}
   posePath: {fileID: 6493653956129824097}
   gripperPanel: {fileID: 7316482901537264018}
+--- !u!114 &7203945816620371948
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3472382236058273604}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c936e84351184a6b8fdc75304d13fd88, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LessonRunner
 --- !u!1 &8117383229275427524
 GameObject:
   m_ObjectHideFlags: 0

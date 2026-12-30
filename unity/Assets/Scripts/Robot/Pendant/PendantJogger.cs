@@ -84,7 +84,7 @@ public class PendantJogger : MonoBehaviour
 
     /// <summary>
     /// Set by the pendant's STOP: every motion from this pendant (jog, step, go, sequence) is refused until the
-    /// student presses Unlock. This is the pendant's own latch; the robot itself is not locked.
+    /// student presses Reset. This is the pendant's own latch; the robot itself is not locked.
     /// </summary>
     public bool StopLatched { get; set; }
 
@@ -94,10 +94,29 @@ public class PendantJogger : MonoBehaviour
     /// </summary>
     public bool JointsLocked { get; set; }
 
-    public const string LatchedReason = "Stopped. Press Unlock to move the robot again.";
+    public const string LatchedReason = "Stopped. Press Reset to move the robot again.";
 
     /// <summary>Whether a hold is in progress (velocity jogging).</summary>
     public bool Holding => _hold != null;
+
+    /// <summary>What a jog button commands: a joint (from 0), or an axis (0..5: x, y, z, rx, ry, rz) of a frame.</summary>
+    public readonly struct Command
+    {
+        public readonly RobotJogModeEnum Mode;
+        public readonly int Axis;
+        public readonly Frame Frame;
+
+        public Command(RobotJogModeEnum mode, int axis, Frame frame)
+        {
+            Mode = mode;
+            Axis = axis;
+            Frame = frame;
+        }
+    }
+
+    /// <summary>The jog held or the step running now, e.g. for a lesson to follow; null when there is none.</summary>
+    public Command? Commanded =>
+        _hold != null ? new Command(_hold.Mode, _hold.Axis, _hold.Frame) : StepActive ? _step : null;
 
     private SessionClient _session;
     private PendantSequenceRunner _runner;
@@ -107,6 +126,7 @@ public class PendantJogger : MonoBehaviour
     private int _jogCounter;
     private string _lastJogId;
     private string _activeStepId;
+    private Command _step; // the running step, while _activeStepId is set
     private object _confirmToken;
     private float _confirmUntil;
     private const float ConfirmWindow = 5f;
@@ -405,6 +425,7 @@ public class PendantJogger : MonoBehaviour
             return;
 
         _activeStepId = "sending";
+        _step = new Command(mode, axis, frame);
         var stepName = mode == RobotJogModeEnum.Joint
             ? $"joint J{axis + 1} {(direction > 0 ? "+" : "-")}{AngleStepDegrees} deg"
             : $"cartesian {frame.ToString().ToLower()} axis {axis} {(direction > 0 ? "+" : "-")}" +

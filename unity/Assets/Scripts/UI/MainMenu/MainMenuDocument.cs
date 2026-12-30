@@ -162,7 +162,7 @@ public class MainMenuDocument : MonoBehaviour
         _title.text = choosing ? "Choose a lab" : lab != null ? lab.displayName : "Main Menu";
         SetStatus(null);
 
-        // During a robot session the menu only offers to go on, leave the robot or quit.
+        // During a robot session the menu only offers to go on, its lab's lessons, to leave the robot or to quit.
         var session = client != null ? client.Session : null;
         Show(_leaveButton, session != null);
         Show(_closeButton, session != null);
@@ -174,8 +174,11 @@ public class MainMenuDocument : MonoBehaviour
             _labPanel.style.display = DisplayStyle.None;
             _menuPanel.style.display = DisplayStyle.Flex;
             Show(_changeLabButton, false);
-            Show(_trainingLabel, false);
-            Show(_trainingButtons, false);
+            var lessons = lab != null && lab.HasLessons && LessonRunner.Available;
+            Show(_trainingLabel, lessons);
+            Show(_trainingButtons, lessons);
+            Show(_tutorialButton, lessons);
+            Show(_exercisesButton, false);
             SetStatus($"You are working with {session.Robot?.Name}.");
             return;
         }
