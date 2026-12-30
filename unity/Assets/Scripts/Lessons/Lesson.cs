@@ -34,8 +34,20 @@ public sealed class LessonTask
     /// <summary>How far the student is, e.g. "2 / 3"; null when there is nothing to count.</summary>
     public readonly Func<LessonContext, string> Progress;
 
-    public LessonTask(string text, Func<LessonContext, bool> met, Func<LessonContext, string> progress = null)
+    /// <summary>
+    /// What has to stay true until the whole step is done, else the tick goes away again. Null for something that
+    /// only has to happen once, such as letting go of a button.
+    /// </summary>
+    public readonly Func<LessonContext, bool> Keep;
+
+    /// <summary>A task that is only right as long as it stays so, such as a speed setting.</summary>
+    public static LessonTask State(string text, Func<LessonContext, bool> met, Func<LessonContext, string> progress = null) =>
+        new(text, met, progress, met);
+
+    public LessonTask(string text, Func<LessonContext, bool> met, Func<LessonContext, string> progress = null,
+        Func<LessonContext, bool> keep = null)
     {
+        Keep = keep;
         Text = text;
         Met = met;
         Progress = progress;
@@ -61,8 +73,11 @@ public sealed class LessonStep
     /// <summary>The student moves the robot: the card says so when the robot is locked or stopped.</summary>
     public bool NeedsMotion;
 
-    /// <summary>The step uses the small practice task, which is put on the tablet's timeline.</summary>
-    public bool PracticeTask;
+    /// <summary>
+    /// Makes sure that the tablet has what the step needs, e.g. a task on the timeline, also for a student who starts
+    /// halfway. Called every frame until it returns true.
+    /// </summary>
+    public Func<LessonContext, bool> Prepare;
 
     /// <summary>Extra buttons on the card, e.g. the answers to a question.</summary>
     public List<(string label, Action<LessonContext> press)> Buttons = new();
@@ -82,16 +97,21 @@ public sealed class Lesson
     public readonly string Title;
     public readonly IReadOnlyList<LessonStep> Steps;
 
-    public Lesson(string id, string title, IReadOnlyList<LessonStep> steps)
+    /// <summary>What the closing page says first.</summary>
+    public readonly string Closing;
+
+    public Lesson(string id, string title, string closing, IReadOnlyList<LessonStep> steps)
     {
         Id = id;
         Title = title;
+        Closing = closing;
         Steps = steps;
     }
 
     private static readonly Dictionary<string, Func<Lesson>> All = new()
     {
-        [FR3KnowYourRobot.Id] = FR3KnowYourRobot.Create
+        [FR3KnowYourRobot.Id] = FR3KnowYourRobot.Create,
+        [FR3FirstTask.Id] = FR3FirstTask.Create
     };
 
     /// <summary>A fresh copy of the lesson, or null when there is none with this id.</summary>

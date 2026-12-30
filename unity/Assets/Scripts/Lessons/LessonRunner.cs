@@ -65,7 +65,7 @@ public class LessonRunner : MonoBehaviour
     private LessonContext _context;
     private LessonCard _card;
     private bool _hidden; // the student put the card away; "Show lesson" brings it back
-    private bool _practiceReady; // the open step's practice task is on the timeline
+    private bool _prepared; // the tablet has what the open step needs
     private bool[] _done; // the open step's tasks
     private int _step = -1; // the open step; Steps.Count is the closing page
 
@@ -103,18 +103,17 @@ public class LessonRunner : MonoBehaviour
         var step = _lesson.Steps[_step];
         _context.StepTime += Time.deltaTime;
         _context.Measure();
-        if (step.PracticeTask && !_practiceReady) _practiceReady = _context.Tablet.OpenPracticeTask();
+        if (!_prepared)
+        {
+            _prepared = step.Prepare == null || step.Prepare(_context);
+            if (!_prepared) return;
+        }
+
         step.Tick?.Invoke(_context);
 
+        if (!StepDone) CheckTasks(step);
         for (var i = 0; i < step.Tasks.Count; i++)
         {
-            if (!_done[i] && step.Tasks[i].Met(_context))
-            {
-                _done[i] = true;
-                PendantLog.Log($"lesson {_lesson.Id}: step {_step + 1} task {i + 1} done");
-                if (StepDone) LessonProgress.MarkDone(_lesson, _step);
-            }
-
             _card.SetTask(i, _done[i], _done[i] ? null : step.Tasks[i].Progress?.Invoke(_context));
         }
 
@@ -124,6 +123,26 @@ public class LessonRunner : MonoBehaviour
     }
 
     private void LateUpdate() => _context?.Visuals.Follow();
+
+    /// <summary>
+    /// Ticks what is right now, and takes a tick away when it no longer is. Once everything is right at the same time,
+    /// the step is done and stays so.
+    /// </summary>
+    private void CheckTasks(LessonStep step)
+    {
+        for (var i = 0; i < step.Tasks.Count; i++)
+        {
+            var task = step.Tasks[i];
+            var done = _done[i] ? task.Keep == null || task.Keep(_context) : task.Met(_context);
+            if (done == _done[i]) continue;
+            _done[i] = done;
+            PendantLog.Log($"lesson {_lesson.Id}: step {_step + 1} task {i + 1} {(done ? "done" : "no longer right")}");
+        }
+
+        if (!StepDone) return;
+        _context.StepDone = true;
+        LessonProgress.MarkDone(_lesson, _step);
+    }
 
     private bool StepDone => _done.All(done => done);
 
@@ -206,13 +225,16 @@ public class LessonRunner : MonoBehaviour
         _context.Feedback = null;
         _context.Flag = false;
         _context.StepTime = 0;
-        _practiceReady = false;
+        _prepared = false;
+        _context.Count = -1;
+        _context.StepDone = false;
+        _context.ForgetRuns();
 
         if (_step == _lesson.Steps.Count)
         {
             _done = new bool[0];
             _card.ShowPage("Lesson finished", _lesson.Title,
-                "Well done, you know the basics of this robot.\n\nPress Practise to put this card away and keep working with " +
+                _lesson.Closing + "\n\nPress Practise to put this card away and keep working with " +
                 "the robot, or go back to the contents.",
                 new List<string>(), new List<string> { "Practise", "Start again" },
                 button =>
@@ -227,10 +249,21 @@ public class LessonRunner : MonoBehaviour
 
         var opened = _lesson.Steps[_step];
         _done = new bool[opened.Tasks.Count];
-        _card.ShowPage(opened.Title, $"Step {_step + 1} of {_lesson.Steps.Count}", opened.Text,
+        _card.ShowPage(StepNumber + opened.Title, $"Step {_step + 1} of {_lesson.Steps.Count}", opened.Text,
             opened.Tasks.Select(t => t.Text).ToList(), opened.Buttons.Select(b => b.label).ToList(),
             button => opened.Buttons[button].press(_context), _step > 0);
         opened.Enter?.Invoke(_context);
+    }
+
+    /// <summary>"2.5 " for step 5 of the lab's second lesson, as on the contents page; empty when the lab does not list it.</summary>
+    private string StepNumber
+    {
+        get
+        {
+            var lab = GlobalClient.Instance != null ? GlobalClient.Instance.SelectedLab : null;
+            var index = lab != null ? lab.lessons.IndexOf(_lesson.Id) : -1;
+            return index < 0 ? "" : $"{index + 1}.{_step + 1} ";
+        }
     }
 
     private void OnDestroy()

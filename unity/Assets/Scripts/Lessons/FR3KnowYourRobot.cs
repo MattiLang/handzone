@@ -47,7 +47,7 @@ public static class FR3KnowYourRobot
 
     private static readonly string[] Axes = { "X", "Y", "Z" };
 
-    public static Lesson Create() => new(Id, "Know your robot", new List<LessonStep>
+    public static Lesson Create() => new(Id, "Know your robot", "Well done, you know the basics of this robot.", new List<LessonStep>
     {
         BeforeYouStart(), Parts(), Joints(), EnablingDevice(), MoveJoints(), ToolCenterPoint(), BaseFrame(), ToolFrame(),
         Stop(), EmergencyStop(), StatusLight()
@@ -155,7 +155,7 @@ public static class FR3KnowYourRobot
         Tick = c => c.Visuals.ShowMarksActive(c.Enable == PendantSafety.EnableState.Enabled),
         Tasks =
         {
-            new LessonTask("Unlock the joints on the tablet", c => !c.Jogger.JointsLocked),
+            LessonTask.State("Unlock the joints on the tablet", c => !c.Jogger.JointsLocked),
             new LessonTask(DesktopControls.Active ? "Hold Space" : "Hold the enabling device halfway",
                 c => c.Enable == PendantSafety.EnableState.Enabled && (c.Flag = true)),
             new LessonTask("Let go again", c => c.Flag && c.Enable == PendantSafety.EnableState.Released)
@@ -178,10 +178,10 @@ public static class FR3KnowYourRobot
             new LessonTask("Move three different joints",
                 c => c.Tally.JointsMoved(PendantMath.Rad(JointAngle)) >= 3,
                 c => $"{c.Tally.JointsMoved(PendantMath.Rad(JointAngle))} of 3"),
-            new LessonTask($"Jog slowly: Speed at {SlowSpeed * 100:0}% or less", c => c.Jogging && c.Jogger.speed <= SlowSpeed + 0.005f,
-                c => $"Now {c.Jogger.speed * 100:0}%"),
-            new LessonTask($"Jog faster: Speed at {FastSpeed * 100:0}% or more", c => c.Jogging && c.Jogger.speed >= FastSpeed - 0.005f,
-                c => $"Now {c.Jogger.speed * 100:0}%")
+            new LessonTask($"Jog slowly: Speed at {SlowSpeed * 100:0}% or less",
+                c => JoggedAt(c, 0, SlowSpeed) >= JointAngle, c => SpeedProgress(c, 0, SlowSpeed)),
+            new LessonTask($"Jog faster: Speed at {FastSpeed * 100:0}% or more",
+                c => JoggedAt(c, FastSpeed, 1) >= JointAngle, c => SpeedProgress(c, FastSpeed, 1))
         },
         Tick = c =>
         {
@@ -198,6 +198,14 @@ public static class FR3KnowYourRobot
                 : $"J{next + 1} has moved {PendantMath.Deg(c.Tally.Joint(next)):0.0} of {JointAngle:0} degrees. Keep the button pressed.";
         }
     };
+
+    /// <summary>How far the joints were jogged with the speed set in this range [deg].</summary>
+    private static double JoggedAt(LessonContext c, float from, float to) => PendantMath.Deg(c.Tally.MovedAtSpeed(from, to));
+
+    private static string SpeedProgress(LessonContext c, float from, float to) =>
+        c.Jogger.speed < from - 0.005f || c.Jogger.speed > to + 0.005f
+            ? $"Now {c.Jogger.speed * 100:0}%"
+            : $"{JoggedAt(c, from, to):0.0} of {JointAngle:0} degrees";
 
     private static LessonStep ToolCenterPoint() => new()
     {
@@ -260,10 +268,10 @@ public static class FR3KnowYourRobot
         Tasks =
         {
             new LessonTask("Tilt the gripper with Rx or Ry", c => Tilt(c) >= TiltAngle,
-                c => $"{Tilt(c):0} of {TiltAngle:0} degrees"),
-            new LessonTask("Move along Z in the Base frame",
+                c => $"{Tilt(c):0} of {TiltAngle:0} degrees", c => Tilt(c) >= StillTilted),
+            LessonTask.State("Move along Z in the Base frame",
                 c => c.Tally.Axis(false, 2) >= CompareDistance, c => Distance(c.Tally.Axis(false, 2), CompareDistance)),
-            new LessonTask("Move along Z in the Tool frame",
+            LessonTask.State("Move along Z in the Tool frame",
                 c => c.Tally.Axis(true, 2) >= CompareDistance, c => Distance(c.Tally.Axis(true, 2), CompareDistance))
         },
         Tick = c =>
@@ -285,7 +293,7 @@ public static class FR3KnowYourRobot
         Title = "Stop the robot",
         NeedsMotion = true,
         Summary = "Stop a moving robot by letting go, of the enabling device and of the button on the screen.",
-        PracticeTask = true,
+        Prepare = LessonTasks.OpenPractice,
         Text = "While you test a task on the FR3, you hold two things: the enabling device, and a button in Desk. Let go of " +
                "either one, and the robot stops. Jogging works the same way.\n\n" +
                $"A small task is ready on the tablet. Choose PROG, then Test. {(DesktopControls.Active ? "Hold Space" : "Press the enabling device halfway")} " +
@@ -294,13 +302,13 @@ public static class FR3KnowYourRobot
                "called STOP TASK.",
         Tasks =
         {
-            new LessonTask("On the tablet, choose PROG, then Test", c => c.Tablet.InTest),
+            LessonTask.State("On the tablet, choose PROG, then Test", c => c.Tablet.InTest),
             new LessonTask(DesktopControls.Active
                     ? "Let go of Space while the robot moves"
                     : "Let go of the enabling device while the robot moves",
-                c => c.StoppedByDevice && Say(c, "Stopped by the enabling device.")),
+                c => c.Tablet.InTest && c.StoppedByDevice && Say(c, "Stopped by the enabling device.")),
             new LessonTask("Let go of KEEP PRESSED TO TEST while it moves",
-                c => c.StoppedByButton && Say(c, "Stopped by the button."))
+                c => c.Tablet.InTest && c.StoppedByButton && Say(c, "Stopped by the button."))
         }
     };
 
@@ -322,7 +330,7 @@ public static class FR3KnowYourRobot
                    : "Push the red button to press it. To release it, grab it and twist. ") +
                "The robot stays locked until you unlock the joints on the tablet, as in the real Desk. " +
                $"You can also press it while a task runs: choose EXEC, {LessonContext.EnableHint} and press RUN YOUR TASK.",
-        PracticeTask = true,
+        Prepare = LessonTasks.OpenPractice,
         Enter = c =>
         {
             MarkEmergencyStop(c);
@@ -333,8 +341,9 @@ public static class FR3KnowYourRobot
             new LessonTask("Press the emergency stop",
                 c => c.Safety != null && c.Safety.EStopPressed &&
                      (c.Flag = Say(c, "The robot is stopped and its joints are locked."))),
-            new LessonTask("Release it", c => c.Flag && !c.Safety.EStopPressed && Say(c, null)),
-            new LessonTask("Unlock the joints on the tablet", // pressing the button locked them
+            new LessonTask("Release it", c => c.Flag && !c.Safety.EStopPressed && Say(c, null),
+                keep: c => !c.Safety.EStopPressed),
+            LessonTask.State("Unlock the joints on the tablet", // pressing the button locked them
                 c => c.Flag && !c.Safety.EStopPressed && !c.Jogger.JointsLocked)
         }
     };
@@ -350,14 +359,14 @@ public static class FR3KnowYourRobot
                "Blue: ready to move. Green: carrying out a movement or a task.\n" +
                "Flashing blue: interrupted, waiting for you. Flashing red: an error or the emergency stop.\n\n" +
                "Now you make the colours yourself, with the practice task on the tablet.",
-        PracticeTask = true,
+        Prepare = LessonTasks.OpenPractice,
         Enter = c => c.Visuals.Name(c.Visuals.Link("fr3_link0"), "Status light", Vector3.up * 0.06f),
         Tasks =
         {
             new LessonTask($"Blue: {LessonContext.EnableHint}",
                 c => c.LightIs(FR3BaseLights.Light.Blue, FR3BaseLights.Pattern.Static)),
             new LessonTask("Green: test the task (PROG, Test)",
-                c => c.Tablet.TaskRunning && c.LightIs(FR3BaseLights.Light.Green, FR3BaseLights.Pattern.Static)),
+                c => c.Tablet.InTest && c.Tablet.TaskRunning && c.LightIs(FR3BaseLights.Light.Green, FR3BaseLights.Pattern.Static)),
             new LessonTask("Flashing red: press the emergency stop",
                 c => c.Safety != null && c.Safety.EStopPressed &&
                      c.LightIs(FR3BaseLights.Light.Red, FR3BaseLights.Pattern.SlowFlashing) &&

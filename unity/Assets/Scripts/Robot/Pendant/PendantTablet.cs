@@ -21,6 +21,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Schema.Socket.Robot;
 using Schema.Socket.Unity;
@@ -196,6 +197,12 @@ public class PendantTablet : MonoBehaviour
     public bool InExecution => _flow == Flow.Run;
 
     public bool TaskRunning => _runner != null && Running;
+
+    /// <summary>The student's tasks and poses, for a lesson to read; null until the robot is known.</summary>
+    public PendantProgramStore Store => _store;
+
+    /// <summary>Runs the task, for a lesson to follow.</summary>
+    public PendantSequenceRunner Runner => _runner;
 
     /// <summary>The Test page (PROG) is open.</summary>
     public bool InTest => _flow == Flow.Test;
@@ -1492,17 +1499,22 @@ public class PendantTablet : MonoBehaviour
     }
 
     /// <summary>
-    /// Puts a small task on the timeline for a lesson: the arm turns to and fro around its base, away from the tablet,
-    /// which stands on the robot's left. False when that is not possible yet, or on a physical robot.
+    /// Puts a lesson's own task on the timeline. False when that is not possible yet, or on a physical robot.
     /// </summary>
-    public bool OpenPracticeTask()
+    public bool OpenLessonTask(string name, IReadOnlyList<PendantPose> poses, IEnumerable<PendantStep> steps)
     {
-        var q = _session != null ? _session.RobotState?.Q : null;
-        if (_store == null || q == null || q.Count == 0 || Running || GhostParts.IsPhysical(_session.RobotDescription)) return false;
+        if (_store == null || Running || GhostParts.IsPhysical(_session.RobotDescription)) return false;
+        _store.OpenLessonTask(name, poses, steps);
+        _taskPage = _store.Program.currentTask / TaskRows;
+        TaskChanged();
+        return true;
+    }
 
-        List<double> Turned(double degrees) => new(q) { [0] = PendantMath.Rad(degrees) };
-        var (a, b) = (("Practice A", Turned(0)), ("Practice B", Turned(-50)));
-        _store.OpenPractice("Practice", new[] { a, b, a, b, a, b });
+    /// <summary>Opens a new, empty task for a lesson. False when that is not possible yet, or on a physical robot.</summary>
+    public bool OpenEmptyTask()
+    {
+        if (_store == null || Running || GhostParts.IsPhysical(_session.RobotDescription)) return false;
+        _store.AddTask();
         _taskPage = _store.Program.currentTask / TaskRows;
         TaskChanged();
         return true;
@@ -1517,15 +1529,41 @@ public class PendantTablet : MonoBehaviour
         }));
     }
 
+    /// <summary>Also in EXEC: only a running task cannot be deleted.</summary>
     private void AskDeleteTask()
     {
-        if (!Editable()) return;
+        if (_store == null) return;
+        if (Running)
+        {
+            _jogger.Say("Stop the task first.");
+            return;
+        }
+
         Ask($"Delete {_store.Task.name} with its {_store.Steps.Count} blocks?\nThis cannot be undone. Your saved poses stay.",
             null, ("Delete", PendantUi.Danger, () =>
             {
+                var name = _store.Task.name;
                 _store.DeleteTask();
-                TaskChanged();
-            }));
+                ShowOpenTask();
+                _jogger.Say($"Deleted {name}.");
+            }), ("Delete all...", SideRow, AskDeleteEverything));
+    }
+
+    private void AskDeleteEverything() =>
+        Ask($"Delete ALL {_store.Program.tasks.Count} tasks and ALL {_store.Program.poses.Count} saved poses?\n" +
+            "This cannot be undone.", null, ("Delete all", PendantUi.Danger, () =>
+        {
+            HideGhost();
+            _store.DeleteEverything();
+            ShowOpenTask();
+            _jogger.Say("All tasks and poses are deleted.");
+        }));
+
+    private void ShowOpenTask()
+    {
+        _taskPage = _store.Program.currentTask / TaskRows;
+        TaskChanged();
+        RefreshLists();
     }
 
     /// <summary>Another task is open: nothing selected, and it starts at its first block.</summary>
@@ -1656,7 +1694,9 @@ public class PendantTablet : MonoBehaviour
     private void NextPose(int by)
     {
         if (!Editable() || Selected is not { IsMotion: true } step) return;
-        var poses = _store.Program.poses;
+        // The poses of this task come first: with many saved poses, those are the ones to go back to.
+        var others = _store.Steps.Where(s => s != step).Select(s => s.pose).ToHashSet();
+        var poses = _store.Program.poses.OrderBy(p => others.Contains(p.name) ? 0 : 1).ToList();
         if (poses.Count == 0)
         {
             _jogger.Say("No poses saved yet: jog the robot into place, then press Teach here.");

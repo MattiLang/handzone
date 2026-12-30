@@ -36,6 +36,7 @@ public sealed class LessonTally
 
     private readonly double[] _joints = new double[Joints];
     private readonly double[,] _axes = new double[2, Axes]; // base, tool
+    private readonly double[] _bySpeed = new double[101]; // movement of all joints per speed setting [%]
     private double[] _lastQ;
     private double[] _lastPosition;
     private int _lastKey = -1;
@@ -44,6 +45,7 @@ public sealed class LessonTally
     {
         Array.Clear(_joints, 0, _joints.Length);
         Array.Clear(_axes, 0, _axes.Length);
+        Array.Clear(_bySpeed, 0, _bySpeed.Length);
         Pause();
     }
 
@@ -68,6 +70,18 @@ public sealed class LessonTally
         return count;
     }
 
+    /// <summary>How far all joints together have been jogged with the speed set from..to [rad].</summary>
+    /// <param name="from">0 to 1, included.</param>
+    /// <param name="to">0 to 1, included.</param>
+    public double MovedAtSpeed(float from, float to)
+    {
+        var moved = 0.0;
+        for (var percent = Percent(from); percent <= Percent(to); percent++) moved += _bySpeed[percent];
+        return moved;
+    }
+
+    private static int Percent(float speed) => Math.Min(100, Math.Max(0, (int)Math.Round(speed * 100)));
+
     /// <summary>The joint that is furthest along but not there yet, or -1 when none has been jogged.</summary>
     public int NextJoint(double atLeast)
     {
@@ -81,10 +95,16 @@ public sealed class LessonTally
     /// <summary>How far the tool center point has been jogged along x, y or z (0..2) of a frame [m].</summary>
     public double Axis(bool toolFrame, int axis) => _axes[toolFrame ? 1 : 0, axis];
 
-    public void JointJog(int joint, IReadOnlyList<double> q)
+    public void JointJog(int joint, IReadOnlyList<double> q, float speed = 0)
     {
         if (joint < 0 || joint >= Joints || q == null || joint >= q.Count) return;
-        if (_lastKey == joint && _lastQ != null) _joints[joint] += Math.Abs(q[joint] - _lastQ[joint]);
+        if (_lastKey == joint && _lastQ != null)
+        {
+            var moved = Math.Abs(q[joint] - _lastQ[joint]);
+            _joints[joint] += moved;
+            _bySpeed[Percent(speed)] += moved;
+        }
+
         _lastKey = joint;
         _lastQ = Copy(q);
         _lastPosition = null;

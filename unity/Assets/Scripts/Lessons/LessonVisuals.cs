@@ -56,6 +56,10 @@ public sealed class LessonVisuals
     private int _ringJoint = -1;
     private readonly List<(LineRenderer ring, Transform device, float radius)> _marks = new();
     private Transform _tcpBall;
+    private LineRenderer _path; // the part of the tool's path that is being drawn
+    private readonly List<LineRenderer> _paths = new();
+    private const float PathStep = 0.004f; // between two points [m]
+    private static readonly Color CurveColour = new(1f, 0.55f, 0.05f, 1f), LineColour = new(0.15f, 0.45f, 1f, 1f);
     private Arrows _baseArrows, _toolArrows;
 
     public LessonVisuals(RobotTwin twin)
@@ -87,6 +91,8 @@ public sealed class LessonVisuals
         _ringLabel = null;
         _ringJoint = -1;
         _tcpBall = null;
+        _path = null;
+        _paths.Clear();
         _baseArrows = null;
         _toolArrows = null;
     }
@@ -182,6 +188,38 @@ public sealed class LessonVisuals
 
         _ring.enabled = true;
         _ringLabel = CreateLabel($"J{joint + 1}", 34);
+    }
+
+    // ---------------------------------------------------------------- the path of a task
+
+    /// <summary>Removes the path drawn so far, for a new run.</summary>
+    public void ClearPath()
+    {
+        foreach (var part in _paths) Object.Destroy(part.gameObject); // the materials go with the step
+        _paths.Clear();
+        _path = null;
+    }
+
+    /// <summary>Starts a new part of the path: blue for a straight line, orange for a joint motion.</summary>
+    public void StartPath(bool straight)
+    {
+        _path = GhostParts.CreateLine(_root, "Path", straight ? LineColour : CurveColour, 0.008f);
+        _materials.Add(_path.sharedMaterial);
+        _paths.Add(_path);
+    }
+
+    /// <summary>Ends the part: the tool waits, or the task stopped.</summary>
+    public void EndPath() => _path = null;
+
+    /// <summary>Draws the path on to where the tool is now.</summary>
+    public void DrawPath()
+    {
+        if (_path == null || _twin.tcp == null) return;
+        var point = _twin.tcp.position;
+        var count = _path.positionCount;
+        if (count > 0 && Vector3.Distance(_path.GetPosition(count - 1), point) < PathStep) return;
+        _path.positionCount = count + 1;
+        _path.SetPosition(count, point);
     }
 
     // ---------------------------------------------------------------- tool center point and frames

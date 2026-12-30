@@ -73,13 +73,16 @@ public class TutorialMenuDocument : MonoBehaviour
         ShowSection(selected != null ? selected.title : "Choose a section",
             selected != null ? selected.description : "");
   
+        var number = 0;
         foreach (var chapterData in chapterData)  
         {  
-            var chapter = AddChapter(chapterData.chapterName);
+            number++;
+            var part = 0;
+            var chapter = AddChapter($"{number}. {chapterData.chapterName}");
   
             foreach (var sectionData in chapterData.sections)  
             {  
-                var toggle = AddSection(chapter, sectionData.title, sectionData.completed, () =>
+                var toggle = AddSection(chapter, $"{number}.{++part} {sectionData.title}", sectionData.completed, () =>
                 {
                     MenuController.Instance.OnChapterSelected?.Invoke(chapterData);
                     MenuController.Instance.OnSectionSelected?.Invoke(sectionData);
@@ -125,7 +128,7 @@ public class TutorialMenuDocument : MonoBehaviour
 
     private void ShowLessons(LabDefinition lab)
     {
-        int completed = 0, total = 0;
+        int completed = 0, total = 0, number = 0;
         foreach (var id in lab.lessons)
         {
             var lesson = Lesson.Find(id);
@@ -135,12 +138,13 @@ public class TutorialMenuDocument : MonoBehaviour
                 continue;
             }
 
-            var chapter = AddChapter(lesson.Title);
+            number++; // of the lesson, from the order in the lab
+            var chapter = AddChapter($"{number}. {lesson.Title}");
             for (var i = 0; i < lesson.Steps.Count; i++)
             {
                 var step = i;
                 var done = LessonProgress.IsDone(lesson, step);
-                AddSection(chapter, lesson.Steps[step].Title, done, () => ChooseStep(lesson, step));
+                AddSection(chapter, $"{number}.{step + 1} {lesson.Steps[step].Title}", done, () => ChooseStep(lesson, step));
                 total++;
                 if (done) completed++;
             }

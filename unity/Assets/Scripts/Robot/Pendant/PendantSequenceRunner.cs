@@ -49,6 +49,8 @@ public class PendantSequenceRunner : MonoBehaviour
     public string Message { get; private set; } = "";
     /// <summary>Index of the step the last run failed on, or -1.</summary>
     public int Failed { get; private set; } = -1;
+    /// <summary>How many times a task ran to its end (not block by block) since the tablet started.</summary>
+    public int Finished { get; private set; }
     public event Action OnChanged;
 
     private SessionClient _session;
@@ -156,6 +158,7 @@ public class PendantSequenceRunner : MonoBehaviour
         }
 
         State = RunState.Idle;
+        if (all && Current >= steps.Count) Finished++;
         Set(Current >= steps.Count ? "Task finished." : $"Next: block {Current + 1}.");
         if (Current >= steps.Count) Current = 0;
     }

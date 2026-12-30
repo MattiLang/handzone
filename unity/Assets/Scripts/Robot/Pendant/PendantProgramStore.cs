@@ -199,19 +199,13 @@ public class PendantProgramStore
     }
 
     /// <summary>
-    /// Opens the task with this name, made when there is none, and fills it with joint motions to these poses. A task
-    /// and poses with these names are replaced; everything else the student saved stays.
+    /// Opens a task made for a lesson, with its poses. A task and poses with these names are replaced; everything else
+    /// the student saved stays.
     /// </summary>
-    public void OpenPractice(string name, IEnumerable<(string pose, List<double> q)> motions)
+    public void OpenLessonTask(string name, IReadOnlyList<PendantPose> poses, IEnumerable<PendantStep> steps)
     {
-        var steps = new List<PendantStep>();
-        foreach (var (poseName, q) in motions)
-        {
-            Program.poses.RemoveAll(p => p.name == poseName);
-            Program.poses.Add(new PendantPose { name = poseName, q = q });
-            steps.Add(new PendantStep { kind = PendantStepKind.MoveJoints, pose = poseName });
-        }
-
+        Program.poses.RemoveAll(p => poses.Any(added => added.name == p.name));
+        Program.poses.AddRange(poses);
         var index = Program.tasks.FindIndex(t => t.name == name);
         if (index < 0)
         {
@@ -219,7 +213,7 @@ public class PendantProgramStore
             index = Program.tasks.Count - 1;
         }
 
-        Program.tasks[index].steps = steps;
+        Program.tasks[index].steps = steps.ToList();
         Program.currentTask = index;
         Save();
     }
@@ -238,6 +232,15 @@ public class PendantProgramStore
     public void DeleteTask()
     {
         Program.tasks.RemoveAt(Program.currentTask);
+        Repair();
+        Save();
+    }
+
+    /// <summary>Deletes every task and every pose; one empty task is left.</summary>
+    public void DeleteEverything()
+    {
+        Program.tasks.Clear();
+        Program.poses.Clear();
         Repair();
         Save();
     }

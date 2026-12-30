@@ -45,6 +45,9 @@ public sealed class LessonContext
     /// <summary>Notes a step keeps between frames; cleared when the step opens.</summary>
     public bool Flag;
 
+    /// <summary>A number a step keeps between frames; -1 when the step opens.</summary>
+    public int Count = -1;
+
     /// <summary>The safety devices' state; null in a lab without them. They are added when the lab starts.</summary>
     public PendantSafety Safety => _safety != null ? _safety : _safety = Tablet.GetComponent<PendantSafety>();
     private PendantSafety _safety;
@@ -57,9 +60,6 @@ public sealed class LessonContext
         : Jogger.StopLatched ? "The robot is stopped. Press Reset on the tablet."
         : Jogger.JointsLocked ? "The joints are locked. On the tablet, switch Joints to Unlocked."
         : null;
-
-    /// <summary>The robot follows a jog button now.</summary>
-    public bool Jogging => Jogger.Commanded != null && State?.Mode == "jogging";
 
     /// <summary>The status light on the robot's base shows this now.</summary>
     public bool LightIs(FR3BaseLights.Light light, FR3BaseLights.Pattern pattern) =>
@@ -77,6 +77,37 @@ public sealed class LessonContext
     /// <summary>A task stopped since the last frame because KEEP PRESSED TO TEST was let go of.</summary>
     public bool StoppedByButton { get; private set; }
 
+    /// <summary>All tasks of the step are done.</summary>
+    public bool StepDone;
+
+    /// <summary>The run going on now, or the last one.</summary>
+    public readonly TaskRun Run = new();
+
+    /// <summary>The run came to the end of the task, on the Test page or in EXEC, and no new one started.</summary>
+    public bool FinishedTest { get; private set; }
+    public bool FinishedRun { get; private set; }
+
+    /// <summary>The task on the timeline was tested, or run in EXEC, from the first block to the last as it is now.</summary>
+    public bool Tested => _tested != null && _tested == Signature;
+    public bool Ran => _ran != null && _ran == Signature;
+
+    /// <summary>The highest speed during that test, 0 to 1.</summary>
+    public float TestedSpeed { get; private set; }
+
+    private int? _tested, _ran; // the task's signature at that time
+    private int Signature => TaskCheck.Signature(Tablet.Store.Steps);
+
+    /// <summary>Tests and runs from before do not count for the step that opens now.</summary>
+    public void ForgetRuns()
+    {
+        _tested = _ran = null;
+        FinishedTest = FinishedRun = false;
+    }
+
+    /// <summary>A task started since the last frame.</summary>
+    public bool TaskStarted { get; private set; }
+
+    private int _finished = -1; // unknown until the first frame
     private bool _taskRan, _testHeld; // in the last frame
     private PendantJogger.Command? _command;
 
@@ -86,10 +117,29 @@ public sealed class LessonContext
     /// </summary>
     public void Measure()
     {
-        var stopped = _taskRan && !Tablet.TaskRunning && Safety?.EStopPressed != true;
+        var runs = Tablet.Runner != null ? Tablet.Runner.Finished : 0;
+        var finished = _finished >= 0 && runs != _finished;
+        _finished = runs;
+        var stopped = _taskRan && !Tablet.TaskRunning && !finished && Safety?.EStopPressed != true;
         var enabled = Enable == PendantSafety.EnableState.Enabled;
         StoppedByDevice = stopped && !enabled;
         StoppedByButton = stopped && enabled && _testHeld && !Tablet.TestButtonHeld;
+        TaskStarted = !_taskRan && Tablet.TaskRunning;
+        if (TaskStarted)
+        {
+            Run.Start(Tablet.Runner.Current, Signature);
+            FinishedTest = FinishedRun = false;
+        }
+
+        if (Tablet.TaskRunning) Run.Follow(Tablet.Runner.Current, Jogger.speed);
+        if (finished)
+        {
+            FinishedTest = Tablet.InTest;
+            FinishedRun = Tablet.InExecution;
+            if (Run.Whole && FinishedTest) (_tested, TestedSpeed) = (Signature, Run.TopSpeed);
+            if (Run.Whole && FinishedRun) _ran = Signature;
+        }
+
         _taskRan = Tablet.TaskRunning;
         _testHeld = Tablet.TestButtonHeld;
 
@@ -103,7 +153,7 @@ public sealed class LessonContext
             return;
         }
 
-        if (command.Value.Mode == RobotJogModeEnum.Joint) Tally.JointJog(command.Value.Axis, State.Q);
+        if (command.Value.Mode == RobotJogModeEnum.Joint) Tally.JointJog(command.Value.Axis, State.Q, Jogger.speed);
         else Tally.AxisJog(command.Value.Frame == PendantJogger.Frame.Tool, command.Value.Axis, State.TcpPosition);
     }
 }
