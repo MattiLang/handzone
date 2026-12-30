@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         host = stack.enter_context(simulator(args.render)) if cfg.robot.host == "sim" else cfg.robot.host
         backend = FrankyBackend(host, max_dynamics_factor=cfg.policy.max_dynamics_factor,
                                 torque_threshold=cfg.collision.torque_threshold,
-                                force_threshold=cfg.collision.force_threshold, gripper=cfg.robot.gripper)
+                                force_threshold=cfg.collision.force_threshold, gripper=cfg.robot.gripper,
+                                realtime=cfg.robot.realtime == "enforce")
         mismatch = check_end_effector(backend, cfg)
         if mismatch and cfg.robot.kind == "physical":
             log.error("Refusing to start: %s. Fix the Desk end-effector or [end_effector] config.", mismatch)

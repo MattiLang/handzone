@@ -127,6 +127,12 @@ the driver, 500 ms by default). Joints that would leave their operating range
 are held still. A robot that is outside its range (e.g. after hand-guiding)
 may only be jogged back into it.
 
+A jog id is used for one press only. Once a jog is stopping (after a `stop`,
+a runtime-monitor stop or a rejected refresh) or has ended, further refreshes
+with its id are **dropped without a result** and never move the arm again,
+whatever epoch they carry; the jog keeps its single final result. To jog again,
+send a new id.
+
 ## Rejection and abort codes
 
 | code | meaning |

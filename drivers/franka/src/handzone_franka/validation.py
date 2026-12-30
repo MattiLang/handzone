@@ -28,6 +28,18 @@ PLAN_SLACK = 0.01  # rad
 # inside, so every joint moves back in): recovers a robot that settled just past the edge.
 RECOVERY_TOLERANCE = 0.02  # rad
 
+# Franka Hand in the hand frame (origin at the flange, axes as the TCP frame), from franka_description
+# franka_hand.xacro, each enlarged by about 5 mm. The fingers are taken fully open (40 mm each): the
+# worst case whatever the gripper does during a motion. The fingertips end 9.5 mm below the TCP.
+_HAND_HOUSING = (np.array([0.0, -0.055, 0.04]), np.array([0.0, 0.055, 0.04]), 0.045)  # capsule: ends, radius
+_FINGER_POINTS = np.array([[x, s * y, z]
+                           for x in (-0.012, 0.012)
+                           for s in (-1.0, 1.0)
+                           for y in (0.0, 0.067)
+                           for z in (0.0584, 0.115)])
+# A jog's predicted motion is checked at these fractions of its horizon, not only at its end.
+_JOG_SAMPLES = (0.25, 0.5, 0.75, 1.0)
+
 
 class Rejected(Exception):
     def __init__(self, code: str, message: str):
@@ -64,6 +76,9 @@ class Validator:
         self._box_max = np.array(ws.box_max)
         self._z_floor = ws.table_height + np.array(
             [ws.link_clearance] * 5 + [ws.flange_clearance, ws.tcp_clearance])
+        self._hand = config.end_effector.franka_hand
+        self._hand_floor = ws.table_height + ws.hand_clearance
+        self._hand_rotation = self.tcp[:3, :3]
         self.factor = config.policy.max_dynamics_factor
 
     # --- margins ------------------------------------------------------------
@@ -76,7 +91,25 @@ class Validator:
         # Frames 3..7, flange, TCP must stay above the table.
         z = frames[2:, 2, 3]
         tcp = frames[-1][:3, 3]
-        return np.concatenate([z - self._z_floor, tcp - self._box_min, self._box_max - tcp])
+        return np.concatenate([z - self._z_floor, self._hand_margins(frames[fr3.DOF]),
+                               tcp - self._box_min, self._box_max - tcp])
+
+    def _hand_margins(self, flange: np.ndarray) -> np.ndarray:
+        """Lowest point of the hand housing and of the fingers above the table clearance."""
+        if not self._hand:
+            return np.full(2, np.inf)
+        rotation = flange[:3, :3] @ self._hand_rotation
+        origin = flange[:3, 3]
+        start, end, radius = _HAND_HOUSING
+        housing = min((rotation @ start)[2], (rotation @ end)[2]) + origin[2] - radius
+        fingers = float(np.min(_FINGER_POINTS @ rotation.T[:, 2])) + origin[2]
+        return np.array([housing, fingers]) - self._hand_floor
+
+    def lowest_hand_z(self, q: np.ndarray) -> float | None:
+        """Base-frame z of the lowest point of the hand model, or None without a Franka Hand."""
+        if not self._hand:
+            return None
+        return float(np.min(self._hand_margins(fr3.forward_frames(q, self.tcp)[fr3.DOF]))) + self._hand_floor
 
     def _workspace_violation(self, q: np.ndarray, reference: np.ndarray) -> str | None:
         m, m_ref = self.workspace_margins(q), self.workspace_margins(reference)
@@ -85,6 +118,7 @@ class Validator:
             return None
         i = int(np.argmax(bad))
         names = [f"frame {k} above table" for k in range(3, 8)] + ["flange above table", "TCP above table"] \
+            + ["gripper housing above table", "fingertips above table"] \
             + [f"TCP {a} >= box min" for a in "xyz"] + [f"TCP {a} <= box max" for a in "xyz"]
         return f"{names[i]} violated by {-m[i] * 1000:.0f} mm"
 
@@ -245,8 +279,11 @@ class Validator:
         outward = ((q_pred < lo) & (dq < 0)) | ((q_pred > hi) & (dq > 0))
         inward_from_outside = ((q < lo) & (dq > 0)) | ((q > hi) & (dq < 0))
         dq = np.where(outward & ~inward_from_outside, 0.0, dq)
-        if self._workspace_violation(q + dq * horizon + np.sign(dq) * self._braking_distance(dq), q):
-            raise Rejected("workspace", "Jog would leave the allowed workspace.")
+        travel = dq * horizon + np.sign(dq) * self._braking_distance(dq)
+        for fraction in _JOG_SAMPLES:
+            violation = self._workspace_violation(q + fraction * travel, q)
+            if violation:
+                raise Rejected("workspace", f"Jog would leave the allowed workspace: {violation}.")
         return dq
 
     def joint_velocity_for_twist(self, q: np.ndarray, twist: np.ndarray) -> np.ndarray:
