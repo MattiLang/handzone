@@ -43,8 +43,8 @@ public class RobotGripperPanel : MonoBehaviour
         Failed
     }
 
-    [Tooltip("Grasp force [N]. The physical FR3's session allows at most 20 N.")]
-    [Range(1f, 20f)] public float force = 10f;
+    [Tooltip("Grasp force [N]. The physical FR3's session allows at most 30 N, the least the Franka Hand is made for.")]
+    [Range(1f, 30f)] public float force = 30f;
 
     [Tooltip("Width [m] for Move, and the object's width for Grasp when 'object width known' is ticked.")]
     [Range(0f, 0.08f)] public float width = 0.04f;
@@ -270,7 +270,7 @@ public class RobotGripperPanel : MonoBehaviour
         GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
         GUILayout.Label($"Force {force:F0} N", GUILayout.Width(110));
-        force = Mathf.Round(GUILayout.HorizontalSlider(force, 1f, 20f));
+        force = Mathf.Round(GUILayout.HorizontalSlider(force, 1f, 30f));
         GUILayout.EndHorizontal();
         objectWidthKnown = GUILayout.Toggle(objectWidthKnown, "Grasp: object width known (use Width)");
 
