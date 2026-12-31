@@ -211,8 +211,8 @@ public static class FR3AndItsTable
         Id = "collision",
         Title = "When a real robot hits something",
         Summary = "Find out what the FR3 does in a collision, and why that does not make it safe.",
-        Text = "This virtual robot feels nothing. A real FR3 has a force sensor in each joint. When it feels more than a set " +
-               "limit, it stops and shows an error. In this lab the limit is 30 N, about the weight of 3 kg.\n\n" +
+        Text = "This virtual robot feels nothing. A real FR3 is a cobot, with a force sensor in each joint. When it feels more " +
+               "than a set limit, it stops and shows an error. In this lab the limit is 30 N, about the weight of 3 kg.\n\n" +
                "That helps, but it is not a safety function:\n\n" +
                "- It only stops after it has hit something.\n" +
                "- It can still crush a hand, or break the object or the gripper.\n" +

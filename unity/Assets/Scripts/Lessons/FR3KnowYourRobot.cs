@@ -49,16 +49,40 @@ public static class FR3KnowYourRobot
 
     public static Lesson Create() => new(Id, "Know your robot", "Well done, you know the basics of this robot.", new List<LessonStep>
     {
-        BeforeYouStart(), Parts(), ThisLab(), Joints(), EnablingDevice(), MoveJoints(), ToolCenterPoint(), BaseFrame(), ToolFrame(),
+        Cobot(), BeforeYouStart(), Parts(), ThisLab(), Joints(), EnablingDevice(), MoveJoints(), ToolCenterPoint(), BaseFrame(), ToolFrame(),
         Stop(), EmergencyStop(), StatusLight()
     });
+
+    // Product Manual (R02210/1.5.2), p. 34-37 and 51; Operating Manual 5.10 (R02216/1.3), p. 16, 27, 45 and 88.
+    private static LessonStep Cobot() => new()
+    {
+        Id = "cobot",
+        Title = "What is a cobot?",
+        Summary = "Learn why people can work close to this robot, and when that is not safe.",
+        Text = "The FR3 is a cobot: a collaborative robot, made to work close to people. Large industrial robots usually " +
+               "stand behind a fence. A cobot is generally safer to work with:\n\n" +
+               "- It is smaller and lighter: the FR3 carries at most 3 kg.\n" +
+               "- It can feel contact, and stop.\n" +
+               "- You can guide it by hand.\n" +
+               "- Safety settings can limit, for example, its speed.\n\n" +
+               "But a cobot is not always safe. That also depends on its tool, its speed, what it holds and the space " +
+               "around it. So people first check the risks of each new task.\n\n" +
+               "Yesterday the FR3 moved foam blocks. Today it has to move metal parts of 2 kg. Is that just as safe?",
+        Tasks = { new LessonTask("Choose the best answer", c => c.Flag) },
+        Buttons =
+        {
+            ("Yes, same robot", c => c.Feedback = "The robot is the same, but a metal part hits harder, and hurts more when it falls."),
+            ("No, never", c => c.Feedback = "It can be safe, for example with a lower speed and more distance. But who decides that?"),
+            ("Check risks first", c => c.Flag = Say(c, "Right: a new object is a new task. Check the risks first, then decide how to work."))
+        }
+    };
 
     private static LessonStep BeforeYouStart() => new()
     {
         Id = "safety",
         Title = "Before you start",
         Summary = "Learn the rules for working safely with a robot.",
-        Text = "This robot is virtual, so nothing can go wrong here. With a real robot, always follow these rules:\n\n" +
+        Text = "This robot is virtual, so nothing can go wrong here. With a real robot, also a cobot, follow these rules:\n\n" +
                "- Stay outside its reach while it moves. The orange circle shows it: 855 mm, plus the gripper.\n" +
                "- Never put your hands between the arm, the gripper and the table.\n" +
                "- Keep the space around it clear, and leave yourself room to step back.\n" +
