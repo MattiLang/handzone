@@ -62,7 +62,7 @@ public static class FR3FirstTask
         Tick = c =>
         {
             c.Count = Mathf.Min(c.Count, c.Tablet.Store.Program.tasks.Count); // deleting one does not hide the next
-            c.Feedback = InExecution(c);
+            c.Feedback = LessonTasks.InExecution(c);
         }
     };
 
@@ -82,7 +82,7 @@ public static class FR3FirstTask
             LessonTask.State("Add a Joint motion block", c => Task(c).JointMotions >= 1),
             LessonTask.State("Press Teach here", c => Task(c).First != null)
         },
-        Tick = c => c.Feedback = InExecution(c)
+        Tick = c => c.Feedback = LessonTasks.InExecution(c)
     };
 
     private static LessonStep SecondPose() => new()
@@ -102,7 +102,7 @@ public static class FR3FirstTask
             LessonTask.State("Teach a pose at least 10 cm away", c => Second(c) >= Apart && Task(c).Second != null,
                 c => Task(c).First == null ? null : $"{Mathf.Min((float)Second(c), 9.99f) * 100:0} of {Apart * 100:0} cm")
         },
-        Tick = c => c.Feedback = InExecution(c) ?? Emptied(c) ??
+        Tick = c => c.Feedback = LessonTasks.InExecution(c) ?? Emptied(c) ??
                                  (Task(c).Second != null && Second(c) < Apart
                                      ? "Too close to the first pose. Move further away and press Teach here again."
                                      : null)
@@ -130,7 +130,7 @@ public static class FR3FirstTask
             LessonTask.State("Add a Cart motion block", c => Task(c).HasLine),
             LessonTask.State("Choose your first pose", c => Task(c).LineBack, c => Task(c).First?.name)
         },
-        Tick = c => c.Feedback = InExecution(c) ?? Emptied(c) ??
+        Tick = c => c.Feedback = LessonTasks.InExecution(c) ?? Emptied(c) ??
                                  (Task(c).HasLine && !Task(c).LineBack && Task(c).First != null
                                      ? $"Your first pose is called {Task(c).First.name}. The Cart motion has to be the last block."
                                      : null)
@@ -153,7 +153,7 @@ public static class FR3FirstTask
             LessonTask.State($"Set Speed to {SlowSpeed * 100:0}% or less", Slow, c => $"Now {c.Jogger.speed * 100:0}%"),
             LessonTask.State("Test the whole task", c => c.Tested && c.TestedSpeed <= SlowLimit && Testable(c))
         },
-        Tick = c => FollowTask(c, InTestOnly(c) ??
+        Tick = c => FollowTask(c, LessonTasks.InTestOnly(c) ??
                                   (!Testable(c)
                                       ? "This task needs two Joint motions and a Cart motion, each with a pose."
                                       : c.FinishedTest && c.TestedSpeed > SlowLimit
@@ -185,7 +185,7 @@ public static class FR3FirstTask
             LessonTask.State("Put a Wait block between two movements", c => Task(c).WaitBetween),
             LessonTask.State("Test the task again", c => c.Tested && Task(c).WaitBetween)
         },
-        Tick = c => FollowTask(c, InTestOnly(c))
+        Tick = c => FollowTask(c, LessonTasks.InTestOnly(c))
     };
 
     private static LessonStep Run() => new()
@@ -221,7 +221,7 @@ public static class FR3FirstTask
             LessonTask.State("Test it", c => c.Tested && Built(c)),
             LessonTask.State("Run it to the end", c => c.Ran && Built(c))
         },
-        Tick = c => FollowTask(c, Built(c) ? null : InExecution(c))
+        Tick = c => FollowTask(c, Built(c) ? null : LessonTasks.InExecution(c))
     };
 
     private static bool Built(LessonContext c) => Task(c).ChallengeMissing == null;
@@ -232,12 +232,6 @@ public static class FR3FirstTask
     private static bool Ready(LessonContext c, System.Func<TaskCheck, bool> enough, int exampleBlocks) =>
         c.Tablet.Store != null &&
         ((enough(Task(c)) && c.Tablet.Store.Task.name != LessonTasks.PracticeName) || LessonTasks.OpenExample(c, exampleBlocks));
-
-    private static string InExecution(LessonContext c) =>
-        c.Tablet.InExecution ? "On the tablet, choose PROG to change a task." : null;
-
-    private static string InTestOnly(LessonContext c) =>
-        c.Tablet.InExecution ? "On the tablet, choose PROG, then Test." : null;
 
     private static string Emptied(LessonContext c) =>
         Task(c).Empty ? "This task is empty. Open yours under TASKS, or go back to step 1." : null;
@@ -278,7 +272,7 @@ public static class FR3FirstTask
                     : $"Block {runner.Failed + 1} did not work. The tablet says why."
                 : Emptied(c) ??
                   ((c.FinishedTest || c.FinishedRun) && !c.Run.Whole
-                      ? "Only a part of the task ran. Press Back to the first block, and start again."
+                      ? LessonTasks.PartOnly
                       : advice);
     }
 }

@@ -73,6 +73,19 @@ public sealed class TaskCheck
     /// <summary>The task of the lesson can be tested: to A, to B, and a straight line back.</summary>
     public bool Complete => Taught && LineBack;
 
+    /// <summary>Only blocks that open or close the gripper, or none at all: the arm does not move.</summary>
+    public bool OnlyOpensAndCloses =>
+        _blocks.All(b => b.kind is PendantStepKind.GripperOpen or PendantStepKind.GripperClose);
+
+    /// <summary>The gripper closes, and opens again later.</summary>
+    public bool ClosesThenOpens =>
+        _blocks.SkipWhile(b => b.kind != PendantStepKind.GripperClose).Any(b => b.kind == PendantStepKind.GripperOpen);
+
+    public bool OnlyGrasp => OnlyBlock(PendantStepKind.GripperGrasp);
+
+    /// <summary>The task is this one block.</summary>
+    public bool OnlyBlock(PendantStepKind kind) => _blocks.Count == 1 && _blocks[0].kind == kind;
+
     /// <summary>A Wait block with a movement before and after it.</summary>
     public bool WaitBetween
     {

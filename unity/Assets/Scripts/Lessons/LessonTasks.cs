@@ -32,6 +32,17 @@ public static class LessonTasks
     public const string PracticeName = "Practice", ExampleName = "Example";
     private const double PracticeAngle = -50, ExampleAngle = -30; // of joint 1 in pose B [deg]
 
+    /// <summary>What the card says when the end of a task was reached, but not from the first block.</summary>
+    public const string PartOnly = "Only a part of the task ran. Press Back to the first block, and start again.";
+
+    /// <summary>Says how to change a task while EXEC is chosen; null in PROG.</summary>
+    public static string InExecution(LessonContext c) =>
+        c.Tablet.InExecution ? "On the tablet, choose PROG to change a task." : null;
+
+    /// <summary>Says how to test a task while EXEC is chosen; null in PROG.</summary>
+    public static string InTestOnly(LessonContext c) =>
+        c.Tablet.InExecution ? "On the tablet, choose PROG, then Test." : null;
+
     /// <summary>To and fro, long enough to stop it.</summary>
     public static bool OpenPractice(LessonContext c)
     {

@@ -111,7 +111,8 @@ public sealed class Lesson
     private static readonly Dictionary<string, Func<Lesson>> All = new()
     {
         [FR3KnowYourRobot.Id] = FR3KnowYourRobot.Create,
-        [FR3FirstTask.Id] = FR3FirstTask.Create
+        [FR3FirstTask.Id] = FR3FirstTask.Create,
+        [FR3TheTool.Id] = FR3TheTool.Create
     };
 
     /// <summary>A fresh copy of the lesson, or null when there is none with this id.</summary>

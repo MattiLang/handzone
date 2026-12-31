@@ -50,6 +50,10 @@ public class RobotTwin : MonoBehaviour
     private List<UrdfJoint> _armJoints = new();
     private SessionClient _session;
     private int _stateCount;
+    private readonly FingerMotion _fingers = new();
+
+    /// <summary>How far the model's gripper is open [m]; null while unknown. See <see cref="FingerMotion"/>.</summary>
+    public double? GripperWidth => _fingers.Shown;
 
     private void Awake()
     {
@@ -75,6 +79,8 @@ public class RobotTwin : MonoBehaviour
 
         _session.OnRobotDescription += HandleDescription;
         _session.OnRobotState += HandleState;
+        _session.OnGripperStarted += HandleGripperStarted;
+        _session.OnRobotResult += HandleResult;
         if (_session.RobotDescription != null) HandleDescription(_session.RobotDescription);
     }
 
@@ -83,6 +89,8 @@ public class RobotTwin : MonoBehaviour
         if (_session == null) return;
         _session.OnRobotDescription -= HandleDescription;
         _session.OnRobotState -= HandleState;
+        _session.OnGripperStarted -= HandleGripperStarted;
+        _session.OnRobotResult -= HandleResult;
     }
 
     private void HandleDescription(RobotDescriptionOut description)
@@ -115,11 +123,36 @@ public class RobotTwin : MonoBehaviour
             for (var i = 0; i < n; i++) _armJoints[i].SetPosition(state.Q[i]);
         }
 
-        if (state.GripperWidth.HasValue)
-            foreach (var finger in fingerJoints)
-                finger.SetPosition(state.GripperWidth.Value / 2);
+        if (state.GripperWidth.HasValue) _fingers.Report(state.GripperWidth.Value);
 
         if (logTcpCheck && ++_stateCount % 50 == 1) LogTcpCheck(state);
+    }
+
+    private void Update()
+    {
+        if (!_fingers.Step(Time.unscaledTime, Time.unscaledDeltaTime)) return;
+        foreach (var finger in fingerJoints) finger.SetPosition(_fingers.Shown.Value / 2);
+    }
+
+    /// <summary>Only for a simulated robot: of a real one, the model shows nothing but what it reports.</summary>
+    private void HandleGripperStarted(RobotGripperIn command)
+    {
+        var description = _session.RobotDescription;
+        if (description == null || GhostParts.IsPhysical(description)) return;
+        double? target = command.Action switch
+        {
+            RobotGripperActionEnum.Open => description.GripperMaxWidth,
+            RobotGripperActionEnum.Move => command.Width,
+            RobotGripperActionEnum.Grasp => command.Width ?? 0,
+            _ => null
+        };
+        if (target.HasValue) _fingers.Start(target.Value, Time.unscaledTime);
+    }
+
+    private void HandleResult(RobotResultOut result)
+    {
+        if (result.Command == RobotCommandEnum.Gripper && result.Status != RobotResultStatusEnum.Accepted)
+            _fingers.End(Time.unscaledTime);
     }
 
     private void LogTcpCheck(RobotStateOut state)

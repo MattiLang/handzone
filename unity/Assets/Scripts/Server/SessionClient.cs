@@ -415,8 +415,15 @@ public class SessionClient : MonoBehaviour
         EmitRobotCommand("robot:move", new RobotMoveIn { Target = target, Speed = speed });
 
     /// <summary>robot:gripper (home, open, move, grasp): the first result; the final one arrives as OnRobotResult.</summary>
-    public Task<RobotAck> GripperRobot(RobotGripperIn command) =>
-        EmitRobotCommand("robot:gripper", command);
+    public async Task<RobotAck> GripperRobot(RobotGripperIn command)
+    {
+        var ack = await EmitRobotCommand("robot:gripper", command);
+        if (ack.Ok && ack.Result?.Status == RobotResultStatusEnum.Accepted) OnGripperStarted?.Invoke(command);
+        return ack;
+    }
+
+    /// <summary>The robot started a gripper command from this client; its end arrives as OnRobotResult.</summary>
+    public event Action<RobotGripperIn> OnGripperStarted;
 
     /// <summary>
     /// robot:jog: a velocity with a deadman time limit. Send it again with the same id (e.g. every 50 ms) while a

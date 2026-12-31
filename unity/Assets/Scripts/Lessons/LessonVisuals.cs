@@ -56,6 +56,20 @@ public sealed class LessonVisuals
     private int _ringJoint = -1;
     private readonly List<(LineRenderer ring, Transform device, float radius)> _marks = new();
     private Transform _tcpBall;
+
+    /// <summary>A dot at a point of a link, and its name beside it with a line in between.</summary>
+    private sealed class Pointer
+    {
+        public Transform Dot, Label, Link;
+        public Vector3 Local; // in the link's Unity frame
+        public LineRenderer Line;
+        public float Side; // from the point to the middle of the name, to the viewer's right [m]
+        public float LineEnd;
+    }
+
+    private const float PointerGap = 0.1f; // from the point to the name, clear of the gripper [m]
+    private readonly List<Pointer> _pointers = new();
+    private readonly List<(Transform part, Transform link, Vector3 local)> _attached = new();
     private LineRenderer _path; // the part of the tool's path that is being drawn
     private readonly List<LineRenderer> _paths = new();
     private const float PathStep = 0.004f; // between two points [m]
@@ -87,6 +101,8 @@ public sealed class LessonVisuals
         _materials.Clear();
         _labels.Clear();
         _marks.Clear();
+        _pointers.Clear();
+        _attached.Clear();
         _ring = null;
         _ringLabel = null;
         _ringJoint = -1;
@@ -111,6 +127,50 @@ public sealed class LessonVisuals
     public void Name(Transform part, string text, Vector3 offset = default)
     {
         if (part != null) _labels.Add((CreateLabel(text, 26), part, offset));
+    }
+
+    /// <summary>
+    /// Points at a spot on a link, with the name to the viewer's left or right: for spots close together, whose names
+    /// would cover each other.
+    /// </summary>
+    /// <param name="offset">From the link's origin, as <see cref="RobotFrame.ToUnity"/> gives it.</param>
+    public void Point(Transform link, string text, bool right, Vector3 offset = default)
+    {
+        if (link == null) return;
+        var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Object.Destroy(dot.GetComponent<Collider>());
+        dot.name = "Point " + text;
+        dot.transform.SetParent(_root, false);
+        dot.transform.localScale = Vector3.one * 0.014f;
+        var material = OnTopMaterial(RingColour);
+        dot.GetComponent<Renderer>().sharedMaterial = material;
+
+        var line = GhostParts.CreateLine(_root, "Pointer", RingColour, 0.003f);
+        _materials.Add(line.sharedMaterial);
+        line.sharedMaterial = material;
+        line.positionCount = 2;
+
+        var label = CreateLabel(text, 26);
+        var half = ((RectTransform)label).sizeDelta.x / 2 * LabelMetresPerPixel;
+        var sign = right ? 1 : -1;
+        _pointers.Add(new Pointer
+        {
+            Dot = dot.transform, Label = label, Link = link, Local = offset, Line = line,
+            Side = sign * (PointerGap + half), LineEnd = sign * PointerGap
+        });
+    }
+
+    /// <summary>A see-through block that moves with a link, e.g. a longer finger. Centre and size as <see cref="RobotFrame.ToUnity"/> gives them.</summary>
+    public void Attach(Transform link, Vector3 centre, Vector3 size)
+    {
+        if (link == null) return;
+        var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Object.Destroy(part.GetComponent<Collider>());
+        part.name = "Extra part";
+        part.transform.SetParent(_root, false);
+        part.transform.localScale = new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z));
+        part.GetComponent<Renderer>().sharedMaterial = NewMaterial(new Color(RingColour.r, RingColour.g, RingColour.b, 0.5f));
+        _attached.Add((part.transform, link, centre));
     }
 
     /// <summary>A ring around a device on the side table, with its name and what it is for.</summary>
@@ -360,6 +420,21 @@ public sealed class LessonVisuals
                 var angle = i * 2 * Mathf.PI / RingPoints;
                 ring.SetPosition(i, device.position + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius);
             }
+        }
+
+        foreach (var (part, link, local) in _attached)
+            if (part != null && link != null)
+                part.SetPositionAndRotation(link.TransformPoint(local), link.rotation);
+
+        foreach (var pointer in _pointers)
+        {
+            if (pointer.Dot == null || pointer.Link == null) continue;
+            var point = pointer.Link.TransformPoint(pointer.Local);
+            var right = viewer.transform.right;
+            pointer.Dot.position = point;
+            pointer.Line.SetPosition(0, point);
+            pointer.Line.SetPosition(1, point + right * pointer.LineEnd);
+            Place(pointer.Label, point + right * pointer.Side, eye, 0.02f);
         }
 
         if (_tcpBall != null) _tcpBall.position = _twin.tcp.position;

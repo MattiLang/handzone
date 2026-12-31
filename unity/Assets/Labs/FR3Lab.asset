@@ -29,6 +29,7 @@ MonoBehaviour:
   lessons:
   - fr3-know-your-robot
   - fr3-first-task
+  - fr3-the-tool
   offerExercises: 0
   labPrefab: {fileID: 3472382236058273604, guid: 6666c7e9ec75422587126ab0a25b5cc6, type: 3}
   requireEnablingDevice: 1
