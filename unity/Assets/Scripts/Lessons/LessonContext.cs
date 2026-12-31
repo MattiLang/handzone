@@ -34,6 +34,10 @@ public sealed class LessonContext
     public FR3SafetyDevices Devices;
     public FR3BaseLights Lights;
     public LessonVisuals Visuals;
+
+    /// <summary>The wooden block on the table; null in a step without one.</summary>
+    public WoodenBlock Block;
+
     public readonly LessonTally Tally = new();
 
     /// <summary>A short answer to what the student just did, shown on the card; cleared when the step closes.</summary>

@@ -221,6 +221,7 @@ public class LessonRunner : MonoBehaviour
         PendantLog.Log($"lesson {_lesson.Id}: step {_step + 1} of {_lesson.Steps.Count} opened");
 
         _context.Visuals.Clear();
+        _context.Block = null; // it went with the visuals
         _context.Tally.Clear();
         _context.Feedback = null;
         _context.Flag = false;

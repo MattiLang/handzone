@@ -417,10 +417,19 @@ public class SessionClient : MonoBehaviour
     /// <summary>robot:gripper (home, open, move, grasp): the first result; the final one arrives as OnRobotResult.</summary>
     public async Task<RobotAck> GripperRobot(RobotGripperIn command)
     {
+        // Never on a physical robot: it has to carry out exactly what was asked.
+        if (AdaptGripper != null && RobotDescription != null && !GhostParts.IsPhysical(RobotDescription))
+            command = AdaptGripper(command);
         var ack = await EmitRobotCommand("robot:gripper", command);
         if (ack.Ok && ack.Result?.Status == RobotResultStatusEnum.Accepted) OnGripperStarted?.Invoke(command);
         return ack;
     }
+
+    /// <summary>
+    /// Lets an object that only exists in this app stop the fingers of a simulated robot: gets each gripper command, and
+    /// returns what to send instead.
+    /// </summary>
+    public Func<RobotGripperIn, RobotGripperIn> AdaptGripper;
 
     /// <summary>The robot started a gripper command from this client; its end arrives as OnRobotResult.</summary>
     public event Action<RobotGripperIn> OnGripperStarted;

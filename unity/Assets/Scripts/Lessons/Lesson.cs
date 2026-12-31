@@ -112,7 +112,8 @@ public sealed class Lesson
     {
         [FR3KnowYourRobot.Id] = FR3KnowYourRobot.Create,
         [FR3FirstTask.Id] = FR3FirstTask.Create,
-        [FR3TheTool.Id] = FR3TheTool.Create
+        [FR3TheTool.Id] = FR3TheTool.Create,
+        [FR3PickAndPlace.Id] = FR3PickAndPlace.Create
     };
 
     /// <summary>A fresh copy of the lesson, or null when there is none with this id.</summary>

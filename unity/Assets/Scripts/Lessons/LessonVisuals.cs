@@ -173,6 +173,10 @@ public sealed class LessonVisuals
         _attached.Add((part.transform, link, centre));
     }
 
+    /// <summary>A wooden block on the table, which a simulated robot can grasp. In the robot's base frame [m].</summary>
+    public WoodenBlock AddBlock(SessionClient session, double x, double y) =>
+        WoodenBlock.Create(_root, _twin, session, x, y);
+
     /// <summary>A ring around a device on the side table, with its name and what it is for.</summary>
     public void Mark(Transform device, string text, float radius, float labelHeight)
     {

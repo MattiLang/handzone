@@ -43,6 +43,8 @@ public class PendantSequenceRunner : MonoBehaviour
     [Tooltip("Longest time to wait for one step's final result [s].")]
     public float stepTimeout = 60f;
 
+    private const double GraspForce = 30; // the lowest in the range of the Franka Hand (R50010/1.2/EN, p. 11) [N]
+
     public RunState State { get; private set; } = RunState.Idle;
     /// <summary>Index of the step running now or next.</summary>
     public int Current { get; private set; }
@@ -207,7 +209,7 @@ public class PendantSequenceRunner : MonoBehaviour
                 ack = await _session.GripperRobot(new RobotGripperIn { Action = RobotGripperActionEnum.Move, Width = 0 });
                 break;
             case PendantStepKind.GripperGrasp:
-                ack = await _session.GripperRobot(new RobotGripperIn { Action = RobotGripperActionEnum.Grasp, Force = 10 });
+                ack = await _session.GripperRobot(new RobotGripperIn { Action = RobotGripperActionEnum.Grasp, Force = GraspForce });
                 break;
             default:
                 return $"unknown step {step.kind}.";
