@@ -462,6 +462,87 @@ async def test_gripper(c: Client):
     assert (await gripper(action="open"))["status"] == "succeeded"
 
 
+@scenario
+async def test_grasp_force_defaults_to_the_hands_minimum(c: Client):
+    """The Franka Hand's continuous grasping force is 30-70 N, so a grasp that names no force asks for 30 N."""
+    backend, forces = _SERVED["driver"].backend, []
+    backend.gripper_command = lambda action, width, speed, force: forces.append(force) or True
+    try:
+        for kw in ({}, {"force": 35.0}):
+            r = await c.final(await c.send({"type": "gripper", "action": "grasp", **kw}))
+            assert r["status"] == "succeeded"
+    finally:
+        del backend.gripper_command
+    assert forces == [30.0, 35.0]
+
+
+async def _state_gap(c: Client, seconds: float) -> float:
+    """Largest interval between state messages during ``seconds``."""
+    times, end = [time.monotonic()], time.monotonic() + seconds
+    while time.monotonic() < end:
+        seq = c.state["seq"]
+        await c.wait_for(lambda seq=seq: c.state["seq"] != seq, timeout=5.0)
+        times.append(time.monotonic())
+    return float(np.diff(times).max())
+
+
+@scenario
+async def test_stop_interrupts_the_gripper_partway(c: Client):
+    for action, width, start in (("move", 0.0, "open"), ("grasp", None, "open"), ("open", None, "closed")):
+        first = {"action": "open"} if start == "open" else {"action": "move", "width": 0.0}
+        assert (await c.final(await c.send({"type": "gripper", **first})))["status"] == "succeeded"
+        cid = await c.send({"type": "gripper", "action": action, "width": width, "speed": 0.05})
+        await asyncio.sleep(0.3)
+        assert not any(r["status"] in FINAL for r in c.results(cid))
+        await c.send({"type": "stop"})
+        gap = await _state_gap(c, 0.6)
+        r = await c.final(cid, timeout=2)
+        assert (r["status"], r["code"]) == ("aborted", "stopped")
+        stopped_at = c.state["gripper_width"]
+        assert 0.015 < stopped_at < 0.065, f"{action}: width {stopped_at * 1000:.0f} mm"
+        await asyncio.sleep(0.6)
+        assert abs(c.state["gripper_width"] - stopped_at) < 0.002
+        assert gap < 0.1, f"{action}: state gap {gap * 1000:.0f} ms"
+    # The gripper still works afterwards.
+    assert (await c.final(await c.send({"type": "gripper", "action": "open"}), timeout=5))["status"] == "succeeded"
+
+
+@scenario
+async def test_arm_stops_even_if_the_gripper_stop_hangs(c: Client):
+    backend = _SERVED["driver"].backend
+    original = backend.gripper_stop
+    called = threading.Event()
+
+    def hanging_stop():
+        called.set()
+        time.sleep(1.5)
+        return original()
+
+    assert (await c.final(await c.send({"type": "gripper", "action": "open"})))["status"] == "succeeded"
+    backend.gripper_stop = hanging_stop
+    try:
+        goal = READY + [1.5, 0, 0, 0, 0, 0, 0]
+        move = await c.send({"type": "move", "target": {"kind": "joints", "q": list(goal)}, "speed": 0.3})
+        await asyncio.sleep(0.6)
+        grip = await c.send({"type": "gripper", "action": "move", "width": 0.0, "speed": 0.05})
+        await asyncio.sleep(0.2)
+        t0 = time.monotonic()
+        stop = await c.send({"type": "stop"})
+        assert (await c.final(stop))["status"] == "succeeded"
+        took = time.monotonic() - t0
+        q_stopped = c.q()
+        gap = await _state_gap(c, 0.5)
+        assert called.is_set()
+        assert took < 1.0, f"arm stop took {took:.2f} s"
+        assert (await c.final(move))["code"] == "stopped"
+        assert np.max(np.abs(c.q() - q_stopped)) < 0.01
+        assert gap < 0.1, f"state gap {gap * 1000:.0f} ms"
+        assert (await c.final(grip, timeout=5))["code"] == "stopped"
+    finally:
+        backend.gripper_stop = original
+        await asyncio.sleep(1.6)  # let the last hanging stop end
+
+
 def test_disconnect_stops_motion_and_second_client_is_refused(driver_url):
     async def body():
         async with Client(driver_url) as a:
@@ -483,6 +564,33 @@ def test_disconnect_stops_motion_and_second_client_is_refused(driver_url):
             await asyncio.sleep(0.5)
             assert np.max(np.abs(c.q() - q1)) < 0.005
             assert np.max(np.abs(c.q() - goal)) > 0.3
+    asyncio.run(body())
+
+
+def test_a_client_that_hangs_is_dropped_and_the_arm_stops(driver_url):
+    """A client that stays connected but stops reading and answering pings (e.g. a frozen process)."""
+    driver = _SERVED["driver"]
+
+    async def body():
+        async with Client(driver_url) as c:
+            assert (await c.move({"kind": "joints", "q": list(READY)}, speed=1.0))["status"] == "succeeded"
+            goal = READY + [2.0, 0, 0, 0, 0, 0, 0]
+            await c.send({"type": "move", "target": {"kind": "joints", "q": list(goal)}, "speed": 0.1})
+            await asyncio.sleep(0.5)
+            driver.max_tick_gap = 0.0
+            c.ws.transport.pause_reading()
+            hung = time.monotonic()
+            while driver.has_client and time.monotonic() - hung < 14:
+                await asyncio.sleep(0.02)
+            took = time.monotonic() - hung
+            await asyncio.sleep(0.7)
+            q1 = driver._snapshot.q
+            await asyncio.sleep(0.4)
+            assert took < 2.5, f"client dropped after {took:.1f} s"
+            assert np.max(np.abs(driver._snapshot.q - q1)) < 0.005
+            assert np.max(np.abs(q1 - goal)) > 0.3
+            assert driver.max_tick_gap < 0.1, f"state loop gap {driver.max_tick_gap * 1000:.0f} ms"
+            c.ws.transport.abort()
     asyncio.run(body())
 
 

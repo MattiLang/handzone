@@ -6,7 +6,8 @@ an async ``send`` callable and forwards raw JSON messages to ``handle``.
 Concurrency: everything here runs on one asyncio loop. Blocking work runs on
 executors: ``_arm`` (one thread, serialises robot commands), ``_io`` (robot
 state reads), ``_grip`` (gripper commands, which block for seconds, and gripper
-state reads, which on hardware block until the gripper's next state packet), and
+state reads, which on hardware block until the gripper's next state packet),
+``_grip_stop`` (gripper stops, which must overtake a running gripper command), and
 the loop's default executor for planning. The state loop never waits for the
 gripper or for the arm to come to rest, so the state stream and the runtime
 monitor keep their rate. Because planning happens off-loop, a ``stop`` can arrive
@@ -76,6 +77,8 @@ _STOP_MESSAGES = {
     "client_disconnected": "Stopped because the controlling client disconnected.",
 }
 _GRIPPER_STATE_PERIOD_S = 0.2
+_GRIPPER_STOP_RETRY_S = 0.05
+_GRIPPER_STOP_TIMEOUT_S = 2.0  # a gripper command still running this long after a stop is reported
 _LATE_TICK_FACTOR = 3.0      # warn when ticks are this many periods apart
 _LATE_LOG_INTERVAL_S = 5.0
 _ROBOT_LOST_S = 1.0          # robot state unreadable this long: the connection is lost, the driver exits
@@ -92,9 +95,15 @@ class Driver:
         self.validator = Validator(config)
         self.epoch = 0
         self._send: Callable[[str], Awaitable[None]] | None = None
+        # Messages for the client as (is a state, JSON), sent by their own task: a client that stops
+        # reading must never hold up the state loop, which is also the runtime monitor.
+        self._outbox: deque[tuple[bool, str]] = deque()
+        self._outbox_filled = asyncio.Event()
+        self._sender: asyncio.Task | None = None
         self._arm_pool = ThreadPoolExecutor(1, thread_name_prefix="arm")
         self._io_pool = ThreadPoolExecutor(1, thread_name_prefix="state")
         self._grip_pool = ThreadPoolExecutor(1, thread_name_prefix="gripper")
+        self._grip_stop_pool = ThreadPoolExecutor(1, thread_name_prefix="gripper-stop")
         self._active: _Active | None = None
         # Ids of jogs that have ended (or were rejected): their late refreshes are dropped, never restarted.
         self._ended_jogs: deque[str] = deque(maxlen=256)
@@ -115,12 +124,17 @@ class Driver:
 
     async def attach(self, send: Callable[[str], Awaitable[None]]) -> None:
         self._send = send
+        self._outbox.clear()
+        self._sender = asyncio.create_task(self._send_loop(send))
         self.epoch += 1
         log.info("Client attached (epoch %d)", self.epoch)
         await self._emit(self.description())
 
     async def detach(self) -> None:
         self._send = None
+        if self._sender is not None:
+            self._sender.cancel()
+            self._sender = None
         log.info("Client detached: stopping any motion")
         await self._stop(code="client_disconnected")
 
@@ -274,17 +288,18 @@ class Driver:
             raise Rejected("invalid_request", f"move needs a width between 0 and {max_width:.3f} m.")
         if request.width is not None and request.width > max_width:
             raise Rejected("invalid_request", f"width exceeds {max_width:.3f} m.")
-        force = request.force if request.force is not None else 20.0
+        force = request.force if request.force is not None else 30.0
         if force > self.cfg.policy.max_gripper_force:
             raise Rejected("not_allowed", f"force exceeds {self.cfg.policy.max_gripper_force} N.")
         self._gripper_command, self._gripper_stopped = request.id, False
         await self._result(request.id, "accepted")
+        ok, error = False, None
         try:
-            ok = await self._run(self._grip_pool, self.backend.gripper_command,
-                                 request.action, request.width, request.speed, force)
-            error = None
+            if not self._gripper_stopped:  # a stop may have arrived while accepting
+                ok = await self._run(self._grip_pool, self.backend.gripper_command,
+                                     request.action, request.width, request.speed, force)
         except Exception as e:  # libfranka gripper exceptions
-            ok, error = False, str(e)
+            error = str(e)
         finally:
             self._gripper_command = None
         if self._gripper_stopped:
@@ -348,8 +363,23 @@ class Driver:
         self.epoch += 1
         if self._gripper_command is not None:
             self._gripper_stopped = True
-            await self._run(self._io_pool, self.backend.gripper_stop)
+            # Never wait for the gripper here: the arm must stop first. The stopped
+            # gripper command reports its own end.
+            self._spawn(self._halt_gripper(self._gripper_command))
         await self._halt(self._active, code, _STOP_MESSAGES.get(code))
+
+    async def _halt_gripper(self, command_id: str) -> None:
+        """Stop the gripper until its command has ended: a stop can overtake the command it is meant for."""
+        deadline = time.monotonic() + _GRIPPER_STOP_TIMEOUT_S
+        while self._gripper_command == command_id:
+            try:
+                await self._run(self._grip_stop_pool, self.backend.gripper_stop)
+            except Exception:
+                log.exception("Gripper stop failed")
+            if time.monotonic() > deadline:
+                log.error("Gripper command %s has not ended %.0f s after the stop", command_id, _GRIPPER_STOP_TIMEOUT_S)
+                return
+            await asyncio.sleep(_GRIPPER_STOP_RETRY_S)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -497,13 +527,25 @@ class Driver:
         await self._emit(Result(id=command_id, status=status, code=code, message=message, **fields))
 
     async def _emit(self, message) -> None:
-        send = self._send
-        if send is None:
+        """Queue a message for the client, in order; an unsent state gives way to a newer one."""
+        if self._send is None:
             return
-        try:
-            await send(message.model_dump_json())
-        except Exception as e:  # connection closing; detach() handles the rest
-            log.debug("Send failed: %s", e)
+        is_state = isinstance(message, State)
+        if is_state and self._outbox and self._outbox[-1][0]:
+            self._outbox.pop()
+        self._outbox.append((is_state, message.model_dump_json()))
+        self._outbox_filled.set()
+
+    async def _send_loop(self, send: Callable[[str], Awaitable[None]]) -> None:
+        while True:
+            while self._outbox:
+                _, text = self._outbox.popleft()
+                try:
+                    await send(text)
+                except Exception as e:  # connection closing; detach() handles the rest
+                    log.debug("Send failed: %s", e)
+            self._outbox_filled.clear()
+            await self._outbox_filled.wait()
 
 
 def _raw_id(raw: str | bytes) -> str | None:

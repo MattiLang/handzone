@@ -7,13 +7,17 @@ real-time thread; calls here only hand over new targets.
 
 Thread model: arm commands are serialised by the caller on one worker thread;
 ``read`` and ``poll`` may be called concurrently from the state thread; gripper
-commands run on their own thread (libfranka gripper calls block).
+commands run on their own thread (libfranka gripper calls block), and
+``gripper_stop`` is called from another one, so it can interrupt them.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import random
 import threading
+from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum
 
@@ -25,6 +29,40 @@ from . import fr3
 log = logging.getLogger(__name__)
 
 _MIN_GRASP_WIDTH = 0.003  # [m] narrower than this counts as "closed on nothing"
+
+
+# The CPU shared by the threads that run and stop gripper commands (see ``_on_gripper_cpu``).
+_GRIPPER_CPU = random.choice(sorted(os.sched_getaffinity(0)))
+
+
+def _on_gripper_cpu(call, *, yielding: bool):
+    """Run a blocking gripper call on a thread of its own, on the CPU shared by all gripper calls.
+
+    libfranka sends and receives gripper messages under one unfair mutex. A blocking move or grasp
+    releases it only for an instant between 10 ms waits, so a concurrent stop() normally gets it
+    only once the move has finished. On a shared CPU, with the move's thread ``yielding`` (idle
+    priority), the waiting stop runs as soon as the mutex is released. The same CPU alone is not
+    enough: a new stop thread can queue behind the move's thread for its whole duration.
+    """
+    result: Future = Future()
+
+    def run() -> None:
+        try:
+            thread = threading.get_native_id()
+            os.sched_setaffinity(thread, {_GRIPPER_CPU})
+            if yielding:
+                # Irreversible without privileges, hence a new thread per call.
+                os.sched_setscheduler(thread, os.SCHED_IDLE, os.sched_param(0))
+        except OSError as e:
+            log.warning("Cannot set up the gripper thread (%s): a stop may reach the gripper "
+                        "only after its current command", e)
+        try:
+            result.set_result(call())
+        except BaseException as e:
+            result.set_exception(e)
+
+    threading.Thread(target=run, name="gripper-call", daemon=True).start()
+    return result.result()
 
 
 class Control(Enum):
@@ -185,6 +223,9 @@ class FrankyBackend:
         return GripperSnapshot(width=float(s.width), grasped=bool(s.is_grasped))
 
     def gripper_command(self, action: str, width: float | None, speed: float, force: float | None) -> bool:
+        return _on_gripper_cpu(lambda: self._gripper_command(action, width, speed, force), yielding=True)
+
+    def _gripper_command(self, action: str, width: float | None, speed: float, force: float | None) -> bool:
         g = self.gripper
         if action == "home":
             return bool(g.homing())
@@ -200,5 +241,6 @@ class FrankyBackend:
         return bool(g.grasp(width, speed, force, epsilon_inner=0.01, epsilon_outer=0.01))
 
     def gripper_stop(self) -> None:
+        """Interrupt a running gripper command; call from another thread (see ``_on_gripper_cpu``)."""
         if self.gripper is not None:
-            self.gripper.stop()
+            _on_gripper_cpu(self.gripper.stop, yielding=False)

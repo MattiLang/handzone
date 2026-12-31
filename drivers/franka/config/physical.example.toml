@@ -13,7 +13,7 @@ port = 8765
 max_dynamics_factor = 0.1     # students on hardware: 10 % of FR3 limits
 max_jog_linear_speed = 0.05   # m/s
 max_jog_angular_speed = 0.2   # rad/s
-max_gripper_force = 20.0      # N
+max_gripper_force = 30.0      # N
 recovery = "explicit"         # required for physical robots
 
 [workspace]

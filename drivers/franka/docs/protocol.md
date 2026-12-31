@@ -44,7 +44,7 @@ trajectory it can briefly exceed the commanded value (on the FR3 about 3 % at
 10 % dynamics); the commanded velocities themselves stay within
 `dq_max` × `max_dynamics_factor` × `speed`.
 
-If the connection closes or stops answering WebSocket pings (about 1.5 s),
+If the connection closes or stops answering WebSocket pings (about 2 s),
 the driver **stops all motion**.
 
 ## Epochs
@@ -64,7 +64,7 @@ teacher pressed stop or after a reconnect.
 | `preview` | validate + IK without moving | `succeeded` (with `q_goal`, `waypoints`; `pose_q` for a pose path) |
 | `jog` | velocity with time-to-live | `succeeded` (`code: expired`), `aborted`, `preempted` |
 | `gripper` | `home`, `open`, `move` (width), `grasp` (optional width, force) | `succeeded`, `aborted` |
-| `stop` | stop arm and gripper (always accepted) | `succeeded` |
+| `stop` | stop arm and gripper (always accepted); answered once the arm is at rest, a stopped `gripper` command reports its own end | `succeeded` |
 | `recover` | clear a robot error (reflex) | `succeeded`, `aborted` |
 
 Each command gets `{"type": "result", "id": ..., "status": "accepted"}` or
