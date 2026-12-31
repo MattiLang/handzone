@@ -462,6 +462,20 @@ async def test_gripper(c: Client):
     assert (await gripper(action="open"))["status"] == "succeeded"
 
 
+@scenario
+async def test_grasp_force_defaults_to_the_hands_minimum(c: Client):
+    """The Franka Hand's continuous grasping force is 30-70 N, so a grasp that names no force asks for 30 N."""
+    backend, forces = _SERVED["driver"].backend, []
+    backend.gripper_command = lambda action, width, speed, force: forces.append(force) or True
+    try:
+        for kw in ({}, {"force": 35.0}):
+            r = await c.final(await c.send({"type": "gripper", "action": "grasp", **kw}))
+            assert r["status"] == "succeeded"
+    finally:
+        del backend.gripper_command
+    assert forces == [30.0, 35.0]
+
+
 async def _state_gap(c: Client, seconds: float) -> float:
     """Largest interval between state messages during ``seconds``."""
     times, end = [time.monotonic()], time.monotonic() + seconds

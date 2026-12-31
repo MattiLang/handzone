@@ -288,7 +288,7 @@ class Driver:
             raise Rejected("invalid_request", f"move needs a width between 0 and {max_width:.3f} m.")
         if request.width is not None and request.width > max_width:
             raise Rejected("invalid_request", f"width exceeds {max_width:.3f} m.")
-        force = request.force if request.force is not None else 20.0
+        force = request.force if request.force is not None else 30.0
         if force > self.cfg.policy.max_gripper_force:
             raise Rejected("not_allowed", f"force exceeds {self.cfg.policy.max_gripper_force} N.")
         self._gripper_command, self._gripper_stopped = request.id, False
