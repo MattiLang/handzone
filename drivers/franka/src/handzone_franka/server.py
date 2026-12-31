@@ -2,7 +2,7 @@
 
 Exactly one client (the HANDZONe server) may be connected. The connection is
 the deadman for discrete motions: if it closes or stops answering pings
-(about 1.5 s), all motion is stopped. Jogs additionally expire on their own TTL.
+(about 2 s), all motion is stopped. Jogs additionally expire on their own TTL.
 """
 
 from __future__ import annotations
@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 
 PING_INTERVAL_S = 0.5
 PING_TIMEOUT_S = 1.0
+# A client that stopped answering won't complete the closing handshake either. The library waits
+# 10 s for it by default, and motion is stopped only after that.
+CLOSE_TIMEOUT_S = 0.3
 
 
 async def run(driver: Driver, host: str, port: int, started: asyncio.Event | None = None) -> None:
@@ -43,7 +46,7 @@ async def run(driver: Driver, host: str, port: int, started: asyncio.Event | Non
 
     state_loop = asyncio.create_task(driver.run_state_loop())
     async with serve(handler, host, port, ping_interval=PING_INTERVAL_S, ping_timeout=PING_TIMEOUT_S,
-                     max_size=2**20):
+                     close_timeout=CLOSE_TIMEOUT_S, max_size=2**20):
         log.info("Driver protocol listening on ws://%s:%d", host, port)
         if started is not None:
             started.set()
