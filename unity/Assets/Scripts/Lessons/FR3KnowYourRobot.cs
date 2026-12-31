@@ -120,7 +120,7 @@ public static class FR3KnowYourRobot
         Title = "Seven joints",
         Summary = "See the seven joints light up, and find out what the extra joint is for.",
         Text = "The FR3 has seven joints, J1 at the base to J7 at the flange. Each one turns around its own axis.\n\n" +
-               "Most industrial robots, such as the UR5, have six. The extra joint lets the FR3 move its elbow while " +
+               "Many industrial robots have six. The extra joint lets the FR3 move its elbow while " +
                "the gripper stays in place, for example to reach around an obstacle.",
         Tasks =
         {

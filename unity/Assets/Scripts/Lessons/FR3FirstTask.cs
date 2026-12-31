@@ -121,8 +121,7 @@ public static class FR3FirstTask
         Title = "Back in a straight line",
         Summary = "Learn the difference between a joint motion and a straight line.",
         Text = "A Joint motion turns all joints at once. That is the easiest way for the robot, but the gripper follows a " +
-               "curve. A Cart motion moves the gripper in a straight line. On a UR robot these are called MoveJ and " +
-               "MoveL.\n\n" +
+               "curve. A Cart motion moves the gripper in a straight line.\n\n" +
                "Add a Cart motion block at the end. It has to go back to your first pose: choose it with < and >.",
         Prepare = c => Ready(c, task => task.First != null && task.Second != null, 2),
         Tasks =
