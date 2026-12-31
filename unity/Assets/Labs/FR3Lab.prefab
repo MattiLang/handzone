@@ -204,7 +204,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 074d3dafb61d468595a997b52c3b7871, type: 3}
   m_Name:
   m_EditorClassIdentifier: Assembly-CSharp::RobotGripperPanel
-  force: 10
+  force: 30
   width: 0.04
   objectWidthKnown: 0
   showDebugPanel: 0
