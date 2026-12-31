@@ -70,6 +70,18 @@ public sealed class TaskCheck
     /// <summary>Every movement knows where to go, and there is at least one.</summary>
     public bool Taught => _blocks.Any(b => b.IsMotion) && _blocks.Where(b => b.IsMotion).All(b => PoseOf(b) != null);
 
+    /// <summary>The first movement that does not know where to go, from 1; 0 when there is none. Such a task cannot start.</summary>
+    public int WithoutPose
+    {
+        get
+        {
+            for (var i = 0; i < _blocks.Count; i++)
+                if (_blocks[i].IsMotion && PoseOf(_blocks[i]) == null)
+                    return i + 1;
+            return 0;
+        }
+    }
+
     /// <summary>The task of the lesson can be tested: to A, to B, and a straight line back.</summary>
     public bool Complete => Taught && LineBack;
 
@@ -98,6 +110,93 @@ public sealed class TaskCheck
             return false;
         }
     }
+
+    // ---------------------------------------------------------------- pick and place
+
+    private const double PickedFrom = 0.02, AboveIt = 0.03, LowEnough = 0.035, MinAbove = 0.06, MaxAbove = 0.25; // [m]
+
+    public bool Has(PendantStepKind kind) => _blocks.Any(b => b.kind == kind);
+
+    private List<PendantPose> PosesUntil(int block) =>
+        _blocks.Take(Math.Max(0, block)).Where(b => b.IsMotion).Select(PoseOf).ToList();
+
+    private int GraspAt => IndexOf(PendantStepKind.GripperGrasp, 0);
+    private int LetGoAt => GraspAt < 0 ? -1 : IndexOf(PendantStepKind.GripperOpen, GraspAt);
+
+    private int IndexOf(PendantStepKind kind, int from)
+    {
+        for (var i = from; i < _blocks.Count; i++)
+            if (_blocks[i].kind == kind)
+                return i;
+        return -1;
+    }
+
+    /// <summary>Where the gripper grasps, and lets go after that; null while there is no such block or no pose.</summary>
+    public PendantPose GraspPose => PosesUntil(GraspAt).LastOrDefault();
+    public PendantPose LetGoPose => PosesUntil(LetGoAt).LastOrDefault();
+
+    /// <summary>The gripper grasps at this place, close to the table.</summary>
+    public bool GraspsAt(double x, double y) => Low(GraspPose, x, y, PickedFrom);
+
+    /// <summary>It grasps there, and goes to a pose above it first.</summary>
+    public bool ComesFromAbove(double x, double y)
+    {
+        var poses = PosesUntil(GraspAt);
+        if (poses.Count < 2 || !GraspsAt(x, y)) return false;
+        var before = poses[poses.Count - 2]?.tcpPosition;
+        return before != null && Aside(before, x, y) <= AboveIt && before[2] >= MinAbove && before[2] <= MaxAbove;
+    }
+
+    /// <summary>After Grasp, the gripper lets go at this place, close to the table.</summary>
+    public bool LetsGoAt(double x, double y, double tolerance) => Low(LetGoPose, x, y, tolerance);
+
+    /// <summary>After it let go, the gripper first goes up, or stays where it is.</summary>
+    public bool LeavesUpwards
+    {
+        get
+        {
+            var from = LetGoPose?.tcpPosition;
+            if (from == null) return false;
+            var next = _blocks.Skip(LetGoAt).FirstOrDefault(b => b.IsMotion);
+            if (next == null) return true;
+            var to = PoseOf(next)?.tcpPosition;
+            return to != null && Aside(to, from[0], from[1]) <= PickedFrom && to[2] >= from[2] + 0.04;
+        }
+    }
+
+    private static bool Low(PendantPose pose, double x, double y, double tolerance) =>
+        pose?.tcpPosition != null && Aside(pose.tcpPosition, x, y) <= tolerance && pose.tcpPosition[2] <= LowEnough;
+
+    private static double Aside(IReadOnlyList<double> p, double x, double y) =>
+        Math.Sqrt((p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y));
+
+    /// <summary>How to jog from here to about 10 cm above a place, e.g. "X +3, Y -1 cm"; null when it is right.</summary>
+    public static string WayAbove(IReadOnlyList<double> tcp, double x, double y) =>
+        tcp[2] < MinAbove ? Way('Z', 0.12 - tcp[2]) + " cm" // first up: sideways, the fingers would hit the block
+        : WayAside(tcp, x, y) ?? (tcp[2] > 0.2 ? Way('Z', 0.12 - tcp[2]) + " cm" : null);
+
+    /// <summary>How to jog from here down to a place on the table; null when it is right.</summary>
+    public static string WayDown(IReadOnlyList<double> tcp, double x, double y) =>
+        WayAside(tcp, x, y) ?? (tcp[2] > LowEnough - 0.005 ? Way('Z', 0.02 - tcp[2]) + " cm" : null);
+
+    private static string WayAside(IReadOnlyList<double> tcp, double x, double y)
+    {
+        if (Aside(tcp, x, y) <= PickedFrom) return null;
+        var ways = new List<string>();
+        if (Math.Abs(x - tcp[0]) >= 0.005) ways.Add(Way('X', x - tcp[0]));
+        if (Math.Abs(y - tcp[1]) >= 0.005) ways.Add(Way('Y', y - tcp[1]));
+        return string.Join(", ", ways) + " cm";
+    }
+
+    private static string Way(char axis, double metres) =>
+        $"{axis} {(metres < 0 ? "-" : "+")}{Math.Max(1, Math.Round(Math.Abs(metres) * 100)):0}";
+
+    /// <summary>How far the gripper is from pointing straight down [rad].</summary>
+    /// <param name="o">The TCP's orientation: a quaternion x, y, z, w.</param>
+    public static double Tilt(IReadOnlyList<double> o) =>
+        Math.Acos(Math.Clamp(2 * (o[0] * o[0] + o[1] * o[1]) - 1, -1, 1));
+
+    // ---------------------------------------------------------------- the challenge of lesson 2
 
     /// <summary>How many different places the movements go to.</summary>
     public int Places

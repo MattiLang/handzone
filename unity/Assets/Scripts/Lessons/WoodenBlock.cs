@@ -38,8 +38,13 @@ public sealed class WoodenBlock : MonoBehaviour
     private Material _material;
     private bool _grasping; // a Grasp on the block is going on
 
+    /// <param name="session">Null for a block that is only there to stand on: the gripper can push it, not grasp it.</param>
     /// <param name="x">Where it stands on the table, in the robot's base frame [m].</param>
-    public static WoodenBlock Create(Transform parent, RobotTwin twin, SessionClient session, double x, double y)
+    /// <param name="yaw">How far it is turned [rad].</param>
+    /// <param name="below">A block that this one can stand on; null when there is none.</param>
+    /// <param name="table">The height of the table it stands on [m].</param>
+    public static WoodenBlock Create(Transform parent, RobotTwin twin, SessionClient session, double x, double y,
+        double yaw = 0, WoodenBlock below = null, double table = BlockModel.TableTop)
     {
         var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cube.SetActive(false); // until it knows the robot
@@ -51,7 +56,7 @@ public sealed class WoodenBlock : MonoBehaviour
         var block = cube.AddComponent<WoodenBlock>();
         block._twin = twin;
         block._session = session;
-        block._model = new BlockModel(x, y);
+        block._model = new BlockModel(x, y, yaw, below != null ? below._model : null, table);
         var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
         block._material = new Material(shader) { hideFlags = HideFlags.DontSave, color = Wood };
         cube.GetComponent<Renderer>().sharedMaterial = block._material;
@@ -62,11 +67,22 @@ public sealed class WoodenBlock : MonoBehaviour
 
     public bool Held => _model.Held;
     public bool Pushed => _model.Pushed;
+    public bool Fell => _model.Fell;
+    public bool TakenAlong => _model.TakenAlong;
+    public bool PressedDown => _model.PressedDown;
+    public double TooLow => _model.TooLow;
+    public bool PutDownWell => _model.PutDownWell;
+    public bool OnTop => _model.OnTop;
+    public double FromStart => _model.FromStart;
+
+    /// <summary>Its centre, in the robot's base frame [m], and how far it is turned [rad].</summary>
+    public double[] Position => _model.Position;
+    public double Yaw => _model.Yaw;
 
     /// <summary>Puts it back where it started, as soon as the gripper is out of the way.</summary>
     public void PutBack()
     {
-        PendantLog.Log("wooden block: put back");
+        if (_session != null) PendantLog.Log("wooden block: put back");
         _grasping = false;
         _model.PutBack();
     }
@@ -81,10 +97,13 @@ public sealed class WoodenBlock : MonoBehaviour
 
     private void OnDisable()
     {
-        if (_session == null) return;
-        if (_session.AdaptGripper == Adapt) _session.AdaptGripper = null; // unless a new block took over
-        _session.OnGripperStarted -= Started;
-        _session.OnRobotResult -= Ended;
+        if (_session != null)
+        {
+            if (_session.AdaptGripper == Adapt) _session.AdaptGripper = null; // unless a new block took over
+            _session.OnGripperStarted -= Started;
+            _session.OnRobotResult -= Ended;
+        }
+
         PutBack(); // the robot goes on without it, e.g. while the student hides the lesson
     }
 
@@ -123,7 +142,7 @@ public sealed class WoodenBlock : MonoBehaviour
     private void LateUpdate()
     {
         if (_twin == null || _twin.tcp == null || _twin.baseLink == null || _twin.GripperWidth is not { } width) return;
-        var (pushed, heldBefore) = (Pushed, Held);
+        var (pushed, heldBefore, taken, pressed) = (Pushed, Held, TakenAlong, PressedDown);
         _model.Step(new GripperPose
         {
             Tcp = RobotFrame.PositionToRobot(_twin.baseLink.InverseTransformPoint(_twin.tcp.position)),
@@ -131,7 +150,11 @@ public sealed class WoodenBlock : MonoBehaviour
         }, Time.deltaTime);
         Show();
         if (Pushed && !pushed) PendantLog.Log("wooden block: pushed away by the gripper");
-        if (heldBefore && !Held) PendantLog.Log("wooden block: let go");
+        if (heldBefore && !Held) PendantLog.Log($"wooden block: let go{(Fell ? " too high" : "")} at " +
+                                                $"[{Position[0]:0.000}, {Position[1]:0.000}, {Position[2]:0.000}], " +
+                                                $"{TooLow * 1000:0.0} mm too low");
+        if (TakenAlong && !taken) PendantLog.Log("wooden block: taken along after it was put down");
+        if (PressedDown && !pressed) PendantLog.Log("wooden block: pressed onto what is under it");
     }
 
     private double[] ToolAxis(double x, double y, double z) => RobotFrame.PositionToRobot(

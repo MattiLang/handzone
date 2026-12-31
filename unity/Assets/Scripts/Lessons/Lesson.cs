@@ -113,6 +113,7 @@ public sealed class Lesson
         [FR3KnowYourRobot.Id] = FR3KnowYourRobot.Create,
         [FR3FirstTask.Id] = FR3FirstTask.Create,
         [FR3TheTool.Id] = FR3TheTool.Create,
+        [FR3AndItsTable.Id] = FR3AndItsTable.Create,
         [FR3PickAndPlace.Id] = FR3PickAndPlace.Create
     };
 

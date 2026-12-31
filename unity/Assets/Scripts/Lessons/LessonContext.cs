@@ -38,6 +38,12 @@ public sealed class LessonContext
     /// <summary>The wooden block on the table; null in a step without one.</summary>
     public WoodenBlock Block;
 
+    /// <summary>The wooden block that another one has to be put on; null in a step without one.</summary>
+    public WoodenBlock FirstBlock;
+
+    /// <summary>Where the student's own task put the wooden block: x, y and turn. Kept between the steps; null at first.</summary>
+    public double[] Placed;
+
     public readonly LessonTally Tally = new();
 
     /// <summary>A short answer to what the student just did, shown on the card; cleared when the step closes.</summary>

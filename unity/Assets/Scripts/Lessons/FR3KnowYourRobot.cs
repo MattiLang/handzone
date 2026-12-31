@@ -49,7 +49,7 @@ public static class FR3KnowYourRobot
 
     public static Lesson Create() => new(Id, "Know your robot", "Well done, you know the basics of this robot.", new List<LessonStep>
     {
-        BeforeYouStart(), Parts(), Joints(), EnablingDevice(), MoveJoints(), ToolCenterPoint(), BaseFrame(), ToolFrame(),
+        BeforeYouStart(), Parts(), ThisLab(), Joints(), EnablingDevice(), MoveJoints(), ToolCenterPoint(), BaseFrame(), ToolFrame(),
         Stop(), EmergencyStop(), StatusLight()
     });
 
@@ -102,13 +102,40 @@ public static class FR3KnowYourRobot
         }
     };
 
+    private static LessonStep ThisLab() => new()
+    {
+        Id = "this-lab",
+        Title = "This lab is one example",
+        Summary = "See what belongs to the robot, and what was chosen for this lab.",
+        Text = "This virtual lab is modelled on the Human-Robot Interaction lab at Mechanical Engineering (ME), TU Delft. " +
+               "Franka makes the robot, but these things were chosen for this lab:\n\n" +
+               "- the table, with its size and height\n" +
+               "- the 1 cm plate under the robot's base\n" +
+               "- the tool on the flange: here the Franka Hand, a gripper with two fingers\n\n" +
+               "Somewhere else, all of this can be different. So always ask first how the robot is set up.\n\n" +
+               "You visit another lab with an FR3. What is sure to be the same?",
+        Enter = c =>
+        {
+            c.Visuals.Point(c.Twin.baseLink, "Table: 90 x 75 cm", true, RobotFrame.ToUnity(0.6, -0.3, BlockModel.TableTop));
+            c.Visuals.Point(c.Twin.baseLink, "Plate: 1 cm", false, RobotFrame.ToUnity(0.14, 0.08, BlockModel.TableTop / 2));
+            c.Visuals.Name(c.Twin.tcp, "Tool: Franka Hand");
+        },
+        Tasks = { new LessonTask("Choose what is always the same", c => c.Flag) },
+        Buttons =
+        {
+            ("The table", c => c.Feedback = "No: each lab has its own table, often at another height."),
+            ("The tool", c => c.Feedback = "No: many different tools fit on the flange."),
+            ("The seven joints", c => c.Flag = Say(c, "Right: they are part of every FR3. The rest depends on the lab."))
+        }
+    };
+
     private static void MarkEnablingDevice(LessonContext c)
     {
         if (c.Devices != null && c.Devices.EnablingDevice != null)
             c.Visuals.Mark(c.Devices.EnablingDevice.transform, "Enabling device\nHold it to let the robot move", 0.17f, 0.08f);
     }
 
-    private static void MarkEmergencyStop(LessonContext c)
+    public static void MarkEmergencyStop(LessonContext c)
     {
         if (c.Devices != null && c.Devices.EmergencyStop != null)
             c.Visuals.Mark(c.Devices.EmergencyStop.transform, "Emergency stop\nPress it in danger", 0.085f, 0.2f);

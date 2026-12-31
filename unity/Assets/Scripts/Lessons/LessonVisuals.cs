@@ -51,6 +51,7 @@ public sealed class LessonVisuals
     private readonly List<UrdfJoint> _joints;
     private readonly List<(Transform label, Transform anchor, Vector3 offset)> _labels = new();
     private readonly List<Material> _materials = new();
+    private readonly List<Mesh> _meshes = new();
     private LineRenderer _ring;
     private Transform _ringLabel;
     private int _ringJoint = -1;
@@ -76,6 +77,10 @@ public sealed class LessonVisuals
     private static readonly Color CurveColour = new(1f, 0.55f, 0.05f, 1f), LineColour = new(0.15f, 0.45f, 1f, 1f);
     private Arrows _baseArrows, _toolArrows;
 
+    private static readonly Color KnownColour = new(0.15f, 0.55f, 1f, 1f);
+    private readonly LabTable _table;
+    private bool _tableHidden;
+
     public LessonVisuals(RobotTwin twin)
     {
         _twin = twin;
@@ -84,6 +89,7 @@ public sealed class LessonVisuals
             .Where(j => j.IsMovable && !twin.fingerJoints.Contains(j))
             .OrderBy(j => j.jointName) // fr3_joint1 … fr3_joint7
             .ToList();
+        _table = twin.GetComponentInChildren<LabTable>(true);
     }
 
     public int JointCount => _joints.Count;
@@ -99,6 +105,8 @@ public sealed class LessonVisuals
             foreach (Transform child in _root) Object.Destroy(child.gameObject);
         foreach (var material in _materials) Object.Destroy(material);
         _materials.Clear();
+        foreach (var mesh in _meshes) Object.Destroy(mesh);
+        _meshes.Clear();
         _labels.Clear();
         _marks.Clear();
         _pointers.Clear();
@@ -111,9 +119,14 @@ public sealed class LessonVisuals
         _paths.Clear();
         _baseArrows = null;
         _toolArrows = null;
+        HideTable(false);
     }
 
-    public void SetVisible(bool visible) => _root.gameObject.SetActive(visible);
+    public void SetVisible(bool visible)
+    {
+        _root.gameObject.SetActive(visible);
+        DrawTable(!visible || !_tableHidden); // without the lesson, the lab is complete
+    }
 
     public void Destroy()
     {
@@ -173,9 +186,186 @@ public sealed class LessonVisuals
         _attached.Add((part.transform, link, centre));
     }
 
-    /// <summary>A wooden block on the table, which a simulated robot can grasp. In the robot's base frame [m].</summary>
-    public WoodenBlock AddBlock(SessionClient session, double x, double y) =>
-        WoodenBlock.Create(_root, _twin, session, x, y);
+    /// <summary>
+    /// A wooden block on the table, in the robot's base frame [m]. A simulated robot can grasp it; without a session, it
+    /// is only there to stand on.
+    /// </summary>
+    public WoodenBlock AddBlock(SessionClient session, double x, double y, double yaw = 0, WoodenBlock below = null,
+        double table = BlockModel.TableTop) =>
+        WoodenBlock.Create(_root, _twin, session, x, y, yaw, below, table);
+
+    /// <summary>A flat marked square on the table, with its name. In the robot's base frame [m].</summary>
+    public void Square(string text, double x, double y, float size)
+    {
+        const float thick = 0.001f;
+        var square = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Object.Destroy(square.GetComponent<Collider>());
+        square.name = "Marked square";
+        square.transform.SetParent(_root, false);
+        square.transform.SetPositionAndRotation(
+            _twin.baseLink.TransformPoint(RobotFrame.ToUnity(x, y, BlockModel.TableTop + thick)), _twin.baseLink.rotation);
+        square.transform.localScale = new Vector3(size, thick, size);
+        square.GetComponent<Renderer>().sharedMaterial = NewMaterial(new Color(RingColour.r, RingColour.g, RingColour.b, 0.8f));
+        Point(square.transform, text, false, RobotFrame.ToUnity(-0.5, 0, 0)); // at its edge: the block stands on it
+    }
+
+    // ---------------------------------------------------------------- the table, and what the robot knows of it
+
+    /// <summary>Hides the real table, to show only what the robot knows. It comes back when the step closes.</summary>
+    public void HideTable(bool hide)
+    {
+        if (_tableHidden == hide) return;
+        _tableHidden = hide;
+        DrawTable(!hide);
+    }
+
+    private void DrawTable(bool draw)
+    {
+        if (_table == null) return; // also when the scene was closed
+        foreach (var part in _table.GetComponentsInChildren<Renderer>(true)) part.enabled = draw;
+    }
+
+    /// <summary>
+    /// The table as the robot knows it: a see-through blue surface at the height in its settings. Its edge is also
+    /// visible through things that lie on the table.
+    /// </summary>
+    /// <param name="top">The height in the settings [m].</param>
+    public void ShowKnownTable(float top = (float)BlockModel.TableTop)
+    {
+        if (_table == null) return;
+        const float thick = 0.002f;
+        Box("Known table", (_table.xMin + _table.xMax) / 2, (_table.yMin + _table.yMax) / 2,
+            top + thick / 2, _table.xMax - _table.xMin, _table.yMax - _table.yMin, thick,
+            NewMaterial(new Color(KnownColour.r, KnownColour.g, KnownColour.b, 0.45f)));
+
+        var edge = GhostParts.CreateLine(_root, "Known table's edge", KnownColour, 0.006f);
+        _materials.Add(edge.sharedMaterial);
+        edge.sharedMaterial = OnTopMaterial(KnownColour);
+        edge.loop = true;
+        var corners = new[]
+        {
+            (_table.xMin, _table.yMin), (_table.xMax, _table.yMin), (_table.xMax, _table.yMax), (_table.xMin, _table.yMax)
+        };
+        edge.positionCount = corners.Length;
+        for (var i = 0; i < corners.Length; i++)
+            edge.SetPosition(i, _twin.baseLink.TransformPoint(
+                RobotFrame.ToUnity(corners[i].Item1, corners[i].Item2, top + thick)));
+    }
+
+    /// <summary>A board that lies on the table. Returns its material, so that a step can colour it.</summary>
+    public Material AddBoard(float x, float y, float size, float thick)
+    {
+        var material = NewMaterial(new Color(0.76f, 0.56f, 0.34f, 0.8f)); // see-through: a finger inside it has to show
+        Box("Board", x, y, (float)BlockModel.TableTop + thick / 2, size, size, thick, material);
+        return material;
+    }
+
+    /// <summary>
+    /// Shows the real table at another place than the robot thinks: the robot stands on a thicker plate, or was moved.
+    /// Only the picture changes.
+    /// </summary>
+    /// <param name="top">The height of the tabletop in the robot's base frame [m].</param>
+    /// <param name="shift">How far the table lies further forward, along the robot's X [m].</param>
+    /// <param name="seeThrough">So that the blue table shows when it lies below this one.</param>
+    public void ShowOtherTable(float top, float shift = 0, bool seeThrough = false)
+    {
+        if (_table == null) return;
+        HideTable(true);
+        float midX = (_table.xMin + _table.xMax) / 2 + shift, midY = (_table.yMin + _table.yMax) / 2;
+        float sizeX = _table.xMax - _table.xMin, sizeY = _table.yMax - _table.yMin;
+        var dark = NewMaterial(new Color(0.25f, 0.25f, 0.27f, seeThrough ? 0.35f : 1));
+        var grey = NewMaterial(new Color(0.7f, 0.7f, 0.72f, 1));
+        foreach (var solid in seeThrough ? new[] { grey } : new[] { dark, grey })
+        {
+            solid.SetFloat("_ZWrite", 1); // drawn before the blue table
+            solid.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry;
+        }
+
+        Box("Other table", midX, midY, top - _table.topThickness / 2, sizeX, sizeY, _table.topThickness, dark);
+        Box("Plate", 0, 0, top / 2, _table.basePlateLength, _table.basePlateWidth, -top, grey);
+
+        // The legs stand on the same floor as before.
+        float floor = _table.topZ - _table.heightAboveFloor, under = top - _table.topThickness, leg = _table.legSize;
+        foreach (var x in new[] { -1, 1 })
+        foreach (var y in new[] { -1, 1 })
+            Box("Leg", midX + x * (sizeX - leg) / 2, midY + y * (sizeY - leg) / 2, (floor + under) / 2, leg, leg,
+                under - floor, grey);
+    }
+
+    /// <summary>Red fingers at a place where the gripper could go, visible through the table.</summary>
+    /// <param name="tip">The height of the fingertips in the robot's base frame [m].</param>
+    public void ShowFingers(float x, float y, float tip)
+    {
+        const float length = 0.06f, apart = 0.048f; // from the middle, with the gripper open
+        var red = OnTopMaterial(new Color(0.9f, 0.15f, 0.1f, 0.8f));
+        Box("Finger", x, y - apart, tip + length / 2, 0.0175f, 0.0152f, length, red);
+        Box("Finger", x, y + apart, tip + length / 2, 0.0175f, 0.0152f, length, red);
+    }
+
+    /// <summary>Colours the table: green where the gripper can reach, orange where it is too close or too far.</summary>
+    /// <param name="near">From the middle of the base [m].</param>
+    public void ShowReach(float near, float far)
+    {
+        if (_table == null) return;
+        var angles = new List<float>();
+        for (var i = 0; i < 120; i++) angles.Add(i * 2 * Mathf.PI / 120 - Mathf.PI);
+        foreach (var x in new[] { _table.xMin, _table.xMax })
+        foreach (var y in new[] { _table.yMin, _table.yMax })
+            angles.Add(Mathf.Atan2(y, x)); // so that the corners are sharp
+        angles.Sort();
+
+        var no = NewMaterial(new Color(1f, 0.5f, 0.05f, 0.5f));
+        var yes = NewMaterial(new Color(0.1f, 0.75f, 0.3f, 0.5f));
+        Zone(angles, 0, near, no);
+        Zone(angles, near, far, yes);
+        Zone(angles, far, 10, no);
+    }
+
+    /// <summary>The part of the table between two distances from the middle of the base.</summary>
+    private void Zone(List<float> angles, float from, float to, Material material)
+    {
+        var points = new List<Vector3>();
+        var triangles = new List<int>();
+        for (var i = 0; i < angles.Count; i++)
+        {
+            float x = Mathf.Cos(angles[i]), y = Mathf.Sin(angles[i]);
+            var edge = Mathf.Min(ToEdge(x, _table.xMin, _table.xMax), ToEdge(y, _table.yMin, _table.yMax));
+            foreach (var r in new[] { Mathf.Min(from, edge), Mathf.Min(to, edge) })
+                points.Add(RobotFrame.ToUnity(x * r, y * r, BlockModel.TableTop + 0.002));
+            int a = 2 * i, b = 2 * ((i + 1) % angles.Count);
+            triangles.AddRange(new[] { a, a + 1, b, b, a + 1, b + 1 });
+        }
+
+        var mesh = new Mesh { hideFlags = HideFlags.DontSave };
+        mesh.SetVertices(points);
+        mesh.SetNormals(points.Select(_ => Vector3.up).ToList());
+        mesh.SetTriangles(triangles, 0);
+        _meshes.Add(mesh);
+        material.SetFloat("_Cull", 0); // seen from both sides
+
+        var zone = new GameObject("Reach");
+        zone.transform.SetParent(_root, false);
+        zone.transform.SetPositionAndRotation(_twin.baseLink.position, _twin.baseLink.rotation);
+        zone.AddComponent<MeshFilter>().sharedMesh = mesh;
+        zone.AddComponent<MeshRenderer>().sharedMaterial = material;
+    }
+
+    /// <summary>How far it is from the base to the table's edge, in a direction of which this is one part.</summary>
+    private static float ToEdge(float direction, float min, float max) =>
+        Mathf.Abs(direction) < 1e-5f ? float.PositiveInfinity : (direction > 0 ? max : min) / direction;
+
+    /// <summary>A block along the robot's axes, by its centre and size in the base frame [m].</summary>
+    private void Box(string name, float x, float y, float z, float sizeX, float sizeY, float sizeZ, Material material)
+    {
+        var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Object.Destroy(box.GetComponent<Collider>());
+        box.name = name;
+        box.transform.SetParent(_root, false);
+        box.transform.SetPositionAndRotation(_twin.baseLink.TransformPoint(RobotFrame.ToUnity(x, y, z)),
+            _twin.baseLink.rotation);
+        box.transform.localScale = new Vector3(sizeY, sizeZ, sizeX); // robot x, y, z are Unity z, x, y
+        box.GetComponent<Renderer>().sharedMaterial = material;
+    }
 
     /// <summary>A ring around a device on the side table, with its name and what it is for.</summary>
     public void Mark(Transform device, string text, float radius, float labelHeight)

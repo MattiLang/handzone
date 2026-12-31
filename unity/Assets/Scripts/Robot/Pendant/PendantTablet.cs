@@ -1510,11 +1510,14 @@ public class PendantTablet : MonoBehaviour
         return true;
     }
 
-    /// <summary>Opens a new, empty task for a lesson. False when that is not possible yet, or on a physical robot.</summary>
+    /// <summary>
+    /// Opens an empty task for a lesson: one that is already there, so that empty tasks do not pile up, or a new one. False when that is not possible yet, or on a physical robot.</summary>
     public bool OpenEmptyTask()
     {
         if (_store == null || Running || GhostParts.IsPhysical(_session.RobotDescription)) return false;
-        _store.AddTask();
+        var empty = _store.Program.tasks.FindLastIndex(t => t.steps.Count == 0);
+        if (empty >= 0) _store.OpenTask(empty);
+        else _store.AddTask();
         _taskPage = _store.Program.currentTask / TaskRows;
         TaskChanged();
         return true;
@@ -1759,7 +1762,7 @@ public class PendantTablet : MonoBehaviour
             _selectedStep = i;
             _tilePage = i / Tiles;
             RefreshLists();
-            _jogger.Say($"Block {i + 1} has no pose yet: jog the robot into place, then press Teach here.");
+            _jogger.Say($"Block {i + 1} has no pose yet: jog there and press Teach here, or choose a pose with < and >.");
             return false;
         }
 

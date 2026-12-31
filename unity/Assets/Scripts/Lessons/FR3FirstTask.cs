@@ -56,7 +56,9 @@ public static class FR3FirstTask
         Summary = "Learn what a task is, and make an empty one.",
         Text = "A robot does its work as a task: a row of blocks that it carries out from left to right. In Desk, the " +
                "blocks are called apps, and the row is the timeline.\n\n" +
-               "At the bottom left of the tablet you see TASKS. Press + to make a new, empty task.",
+               "At the bottom left of the tablet you see TASKS. Press + to make a new, empty task.\n\n" +
+               "Your tasks stay on this tablet. With Rename you give the open task a clear name, and with Delete you remove " +
+               "one that you no longer need.",
         Prepare = c => c.Tablet.Store != null && (c.Count = c.Tablet.Store.Program.tasks.Count) > 0,
         Tasks = { new LessonTask("Make a new task", c => c.Tablet.Store.Program.tasks.Count > c.Count && Task(c).Empty) },
         Tick = c =>
@@ -94,6 +96,8 @@ public static class FR3FirstTask
         Text = "Add another Joint motion block. Move the robot at least 10 cm away from the first pose, and press " +
                "Teach here again. The further apart, the better you will see how the robot moves.\n\n" +
                "In Jog, Cartesian is handy for this: move along Y in the Base frame.\n\n" +
+               "The tablet calls your poses Pose 1, Pose 2 and so on. A clear name is easier to find: under Teach, press ... " +
+               "beside a pose to rename it.\n\n" +
                "On the real FR3 you often move the arm by hand to teach a pose. That is not possible with a virtual robot.",
         Prepare = c => Ready(c, task => task.First != null, 1),
         Tasks =
@@ -122,6 +126,8 @@ public static class FR3FirstTask
         Summary = "Learn the difference between a joint motion and a straight line.",
         Text = "A Joint motion turns all joints at once. That is the easiest way for the robot, but the gripper follows a " +
                "curve. A Cart motion moves the gripper in a straight line.\n\n" +
+               "Use a Joint motion to go somewhere through free space, and a Cart motion where the path matters, such as " +
+               "straight down to an object.\n\n" +
                "Add a Cart motion block at the end. It has to go back to your first pose: choose it with < and >.",
         Prepare = c => Ready(c, task => task.First != null && task.Second != null, 2),
         Tasks =
@@ -175,8 +181,8 @@ public static class FR3FirstTask
         Title = "Change your task",
         NeedsMotion = true,
         Summary = "Put a Wait block between two movements, and test again.",
-        Text = "A task is easy to change. Add a Wait block, for example to give a gripper time to close. Then use Earlier " +
-               "to put it between two movements.\n\n" +
+        Text = "A task is easy to change. Add a Wait block, for example to let the arm come to rest before the gripper " +
+               "closes. Then use Earlier to put it between two movements.\n\n" +
                "After every change, test the task again.",
         Prepare = c => Ready(c, task => task.Complete, 3),
         Tasks =

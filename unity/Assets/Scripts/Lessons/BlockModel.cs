@@ -41,15 +41,15 @@ public struct GripperPose
 /// </summary>
 public sealed class BlockModel
 {
-    public const double Size = 0.05;
-    private const double TableTop = -0.01, Half = Size / 2;
-    private const double Rest = TableTop + Half; // the centre's height on the table
+    public const double Size = 0.05, TableTop = -0.01;
+    private const double Half = Size / 2;
 
     // The table's edges, as the driver knows them.
     private const double TableMinX = -0.12, TableMaxX = 0.78, TableY = 0.375;
 
     // The fingertips of the Franka Hand: thickness along X and Y, and how far they reach past the TCP.
-    private const double FingerX = 0.0175, FingerY = 0.0152, FingerPastTcp = 0.0095;
+    private const double FingerX = 0.0175, FingerY = 0.0152;
+    public const double FingerPastTcp = 0.0095;
     private const double HandAboveTcp = 0.045; // the underside of the hand itself
 
     private const double MostTilt = 0.966, MostTurned = 0.26; // to grasp it: 15 degrees, as a cosine and in radians
@@ -57,18 +57,29 @@ public sealed class BlockModel
     private const double MinDepth = 0.005; // of the fingertips below the block's top, to grasp it
     private const double Loose = 0.003; // wider than the block than this, and it is let go
     private const double PushedAway = 0.02; // from its start, before it counts as pushed
+    private const double Drop = 0.02, TakenAway = 0.01; // more than this is not put down well
+    private const double Slip = 0.003; // too low by more than this is not either; the arm itself is within about 1 mm
     private const double SubStep = 0.004, Skin = 0.0002, Gravity = 9.81, TurnSpeed = 3;
 
-    private readonly double _startX, _startY;
-    private double _x, _y, _z = Rest, _falling; // the speed it falls with [m/s]
+    private readonly double _startX, _startY, _startYaw;
+    private readonly double _rest; // the centre's height on the table
+    private readonly BlockModel _below; // another block, which this one can stand on; null when there is none
+    private double _x, _y, _z, _falling; // the speed it falls with [m/s]
     private double[] _held; // from the TCP, along the tool's axes; null when it is not held
-    private bool _closing, _opening, _putBack, _touched;
+    private bool _closing, _opening, _touched;
+    private bool _putBack = true; // the gripper may stand there when the block appears
+    private double? _dropped; // how high it hung when it was let go
+    private double _letGoX, _letGoY, _slipped;
     private GripperPose _last;
     private bool _known; // a first gripper pose came in
 
-    public BlockModel(double x, double y)
+    /// <param name="table">The height of the table it stands on, when that is not the one in the robot's settings.</param>
+    public BlockModel(double x, double y, double yaw = 0, BlockModel below = null, double table = TableTop)
     {
+        _z = _rest = table + Half;
         (_startX, _startY) = (_x, _y) = (x, y);
+        Yaw = _startYaw = yaw;
+        _below = below;
     }
 
     public double[] Position => new[] { _x, _y, _z };
@@ -81,6 +92,26 @@ public sealed class BlockModel
     /// <summary>The fingers pushed it away from where it started.</summary>
     public bool Pushed => _touched && !_putBack && !Held && Distance(_x - _startX, _y - _startY) > PushedAway;
 
+    /// <summary>It was let go too high, and fell.</summary>
+    public bool Fell => _dropped > Drop;
+
+    /// <summary>It was put down, but the gripper took it along when it left.</summary>
+    public bool TakenAlong => _dropped <= Drop && !Held && Distance(_x - _letGoX, _y - _letGoY) > TakenAway;
+
+    /// <summary>The gripper went on down while the block already stood on something, so it slipped between the fingers.</summary>
+    public bool PressedDown => _slipped > Slip;
+
+    /// <summary>How far the gripper went on down while the block already stood on something [m].</summary>
+    public double TooLow => _slipped;
+
+    /// <summary>It was held, put down gently, and stayed there.</summary>
+    public bool PutDownWell => _dropped <= Drop && !Held && !TakenAlong && !PressedDown;
+
+    /// <summary>It stands on the other block, and was put down well.</summary>
+    public bool OnTop => _below != null && PutDownWell && Math.Abs(_z - _below._z - Size) < 0.002;
+
+    public double FromStart => Distance(_x - _startX, _y - _startY);
+
     /// <summary>
     /// Puts it back where it started. While the gripper is there, it waits until the gripper is out of the way: else the
     /// fingers would be inside it, or take it along.
@@ -89,6 +120,8 @@ public sealed class BlockModel
     {
         _held = null;
         _closing = _opening = false;
+        _dropped = null;
+        _slipped = 0;
         _putBack = true;
     }
 
@@ -130,6 +163,8 @@ public sealed class BlockModel
         _putBack = false;
         _opening = false;
         _falling = 0;
+        _dropped = null;
+        _slipped = 0;
         _held = new double[3];
         for (var i = 0; i < 3; i++)
         {
@@ -151,8 +186,11 @@ public sealed class BlockModel
             _y = Carried(1);
             _z = Carried(2);
             Yaw = Math.Atan2(gripper.X[1], gripper.X[0]);
+            StandWhileHeld();
             if (!_opening || gripper.Width <= Size + Loose) return;
             _held = null;
+            _dropped = _z - Support();
+            (_letGoX, _letGoY) = (_x, _y);
         }
 
         if (gripper.Width > Size + Loose && !_closing) _opening = false;
@@ -184,23 +222,56 @@ public sealed class BlockModel
     private double Carried(int i) =>
         _last.Tcp[i] + _held[0] * _last.X[i] + _held[1] * _last.Y[i] + _held[2] * _last.Z[i];
 
+    /// <summary>It cannot go into the table or into the block below: then it slips up between the fingers.</summary>
+    private void StandWhileHeld()
+    {
+        var lowest = _below != null && OverBelow().depth > 0.002 ? _below._z + Size : _rest;
+        var slip = lowest - _z;
+        if (slip <= 0) return;
+        _z = lowest;
+        _slipped += slip;
+        _held[0] += _last.X[2] * slip;
+        _held[1] += _last.Y[2] * slip;
+        _held[2] += _last.Z[2] * slip;
+    }
+
     private void Fall(double seconds)
     {
-        if (_z > Rest)
+        var support = Support();
+        if (_z > support)
         {
             _falling += Gravity * seconds;
-            _z -= _falling * seconds;
+            _z = Math.Max(support, _z - _falling * seconds);
+        }
+        else
+        {
+            _z = support;
         }
 
-        if (_z > Rest) return;
-        _z = Rest;
-        _falling = 0;
+        if (_z <= support) _falling = 0;
+        if (_below == null || _z >= _below._z + Size - 0.002) return;
+        var (depth, x, y) = OverBelow(); // it fell beside the other block, not into it
+        _x += x * depth;
+        _y += y * depth;
+    }
+
+    /// <summary>The height of its centre on whatever is under it: the other block when its centre is above that, or the table.</summary>
+    private double Support() =>
+        _below != null && Math.Abs(_x - _below._x) < Half && Math.Abs(_y - _below._y) < Half &&
+        _z > _below._z + Size - 0.01
+            ? _below._z + Size
+            : _rest;
+
+    private (double depth, double x, double y) OverBelow()
+    {
+        (double x, double y) along = (Math.Cos(_below.Yaw), Math.Sin(_below.Yaw));
+        return Overlap(_x, _y, Yaw, _below._x, _below._y, (along, (-along.y, along.x)), Half, Half);
     }
 
     private void StartAgain()
     {
-        (_x, _y, _z) = (_startX, _startY, Rest);
-        Yaw = 0;
+        (_x, _y, _z) = (_startX, _startY, _rest);
+        Yaw = _startYaw;
         _falling = 0;
         _putBack = _touched = _closing = false;
     }
@@ -208,35 +279,41 @@ public sealed class BlockModel
     /// <summary>The gripper is above the block's first place, or beside it: also the space between the fingers counts.</summary>
     private bool OutOfTheWay()
     {
-        if (_last.Tcp[2] - FingerPastTcp > Rest + Half) return true;
-        var (depth, _, _) = Overlap(_startX, _startY, 0, _last.Tcp[0], _last.Tcp[1], FingerX / 2, _last.Width / 2 + FingerY);
+        if (_last.Tcp[2] - FingerPastTcp > _rest + Half) return true;
+        var (depth, _, _) = Overlap(_startX, _startY, _startYaw, _last.Tcp[0], _last.Tcp[1], Horizontal(_last), FingerX / 2,
+            _last.Width / 2 + FingerY);
         return depth <= Skin;
     }
 
     /// <summary>One finger pushes the block out of its way, the shortest way.</summary>
     private void Push(double x, double y, double width, int side)
     {
-        var (_, alongY) = Horizontal(_last);
+        var axes = Horizontal(_last);
+        var alongY = axes.y;
         var out_ = side * (width + FingerY) / 2;
-        var (depth, nx, ny) = Overlap(_x, _y, Yaw, x + alongY.x * out_, y + alongY.y * out_, FingerX / 2, FingerY / 2);
+        var (depth, nx, ny) = Overlap(_x, _y, Yaw, x + alongY.x * out_, y + alongY.y * out_, axes, FingerX / 2,
+            FingerY / 2);
         if (depth <= Skin) return;
         _x += nx * depth;
         _y += ny * depth;
         _touched = true;
     }
 
-    /// <summary>How deep a block and a part of the gripper overlap, seen from above, and the shortest way out for the block.</summary>
-    private (double depth, double x, double y) Overlap(double x, double y, double yaw, double partX, double partY,
-        double partHalfX, double partHalfY)
+    /// <summary>
+    /// How deep a block and another part (of the gripper, or the other block) overlap, seen from above, and the shortest
+    /// way out for the block.
+    /// </summary>
+    private static (double depth, double x, double y) Overlap(double x, double y, double yaw, double partX, double partY,
+        ((double x, double y) x, (double x, double y) y) partAxes, double partHalfX, double partHalfY)
     {
-        var (gripperX, gripperY) = Horizontal(_last);
+        var (alongX, alongY) = partAxes;
         (double x, double y) blockX = (Math.Cos(yaw), Math.Sin(yaw)), blockY = (-blockX.y, blockX.x);
         var (best, bestX, bestY) = (double.PositiveInfinity, 0.0, 0.0);
-        foreach (var axis in new[] { gripperX, gripperY, blockX, blockY })
+        foreach (var axis in new[] { alongX, alongY, blockX, blockY })
         {
             var apart = (x - partX) * axis.x + (y - partY) * axis.y;
             var reach = Half * (Math.Abs(Dot(blockX, axis)) + Math.Abs(Dot(blockY, axis))) +
-                        partHalfX * Math.Abs(Dot(gripperX, axis)) + partHalfY * Math.Abs(Dot(gripperY, axis));
+                        partHalfX * Math.Abs(Dot(alongX, axis)) + partHalfY * Math.Abs(Dot(alongY, axis));
             var depth = reach - Math.Abs(apart);
             if (depth <= 0) return (0, 0, 0);
             if (depth >= best) continue;

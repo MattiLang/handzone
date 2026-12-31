@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 /// </summary>
 public static class WorkspaceLimitText
 {
+    public const string TableLimit = "Too close to the table. Try Base +Z (up).";
+
     private static readonly Regex AboveTable = new(@"\babove table\b", RegexOptions.IgnoreCase);
 
     /// <summary>
@@ -24,7 +26,7 @@ public static class WorkspaceLimitText
         if (reason.Contains("TCP y <= box max")) return "At the left-side limit. Try Base -Y.";
         if (reason.Contains("TCP z <= box max")) return "At the height limit. Try Base -Z.";
         if (reason.Contains("TCP z >= box min") || AboveTable.IsMatch(reason))
-            return "Too close to the table. Try Base +Z (up).";
+            return TableLimit;
         return null;
     }
 }
