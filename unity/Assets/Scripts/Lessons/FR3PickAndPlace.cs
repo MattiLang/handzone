@@ -326,7 +326,7 @@ public static class FR3PickAndPlace
         Text = "The first wooden block stays where you put it, and there is a new one at the start. Put it on top of the " +
                "first one.\n\n" +
                "The robot does not know how high the first one is. You can work out the right height, because your task always " +
-               "grasps the wooden block at the same point.\n\n" +
+               "grasps the wooden block at the same point. Let go within 3 mm of that height, above the middle.\n\n" +
                "What if you do not know where an object is held? Then a robot can move down slowly until it feels contact, " +
                "or measure with a camera. This tablet has no block for that.\n\n" +
                "Make a copy of your task with Clone, so that you keep the old one. No help this time.",
@@ -334,9 +334,9 @@ public static class FR3PickAndPlace
         Prepare = c => c.Tablet.Store != null && (c.Placed != null && OwnTask(c) || WithoutMistakes(c)),
         Tasks =
         {
-            new LessonTask("Test it: the second wooden block stands on the first", c => c.Tested && c.Block.OnTop, null,
+            new LessonTask("Test it: the second wooden block stands on the first", c => c.Tested && Stacked(c), null,
                 c => c.Tested),
-            new LessonTask("Run it in EXEC to the end", c => c.Ran && c.Block.OnTop, null, c => c.Ran)
+            new LessonTask("Run it in EXEC to the end", c => c.Ran && Stacked(c), null, c => c.Ran)
         },
         Enter = c =>
         {
@@ -353,12 +353,28 @@ public static class FR3PickAndPlace
             c.Feedback = c.StepDone ? "Well done. The gripper held both the same way, so it lets go one block higher: 5 cm."
                 : (c.Tested ? null : LessonTasks.InTestOnly(c)) ??
                   (c.Block.PressedDown ? $"The gripper went {TooLow(c)} mm too low. On a real robot, that would be a collision." : null) ??
-                  Problem(c) ??
-                  ((c.FinishedTest || c.FinishedRun) && !c.Block.OnTop
+                  WrongStack(c) ?? Problem(c) ??
+                  ((c.FinishedTest || c.FinishedRun) && !Stacked(c)
                       ? "The second wooden block does not stand on the first one."
                       : null);
         }
     };
+
+    private const double Stays = 0.005; // the first wooden block may move this much [m]
+
+    private static bool Stacked(LessonContext c) => c.Block.OnTop && c.FirstBlock.FromStart <= Stays;
+
+    /// <summary>Why the second wooden block does not count as stacked, in millimetres; null when nothing is wrong yet.</summary>
+    private static string WrongStack(LessonContext c)
+    {
+        if (c.Tablet.TaskRunning) return null;
+        if (c.FirstBlock.FromStart > Stays) return "The gripper moved the first wooden block. It has to stay where it was.";
+        if (c.Block.Beside > BlockModel.Middle)
+            return $"It was let go {Millimetres(c.Block.Beside)} mm from the middle of the first one. Up to 10 mm is fine.";
+        return c.Block.TooHigh > BlockModel.Exact
+            ? $"It was let go {Millimetres(c.Block.TooHigh)} mm too high, and fell. Up to 3 mm is fine."
+            : null;
+    }
 
     // ---------------------------------------------------------------- what happened to the wooden block
 
@@ -404,14 +420,18 @@ public static class FR3PickAndPlace
                 : "Grasp held nothing: the wooden block was not between the fingers.";
         if (c.Tablet.Runner.Failed >= 0)
             return $"Block {c.Tablet.Runner.Failed + 1} did not work. The tablet says why.";
-        if (c.Block.Fell) return "The wooden block fell when the gripper opened.";
+        if (c.Block.Fell) return $"The wooden block fell {Millimetres(c.Block.TooHigh)} mm when the gripper opened.";
+        if (c.Block.LetGoTilted) return "The gripper let go at an angle. It has to point straight down.";
         if (c.Block.TakenAlong) return "The gripper took the wooden block along when it left.";
         if (c.Block.PressedDown) return $"The gripper went {TooLow(c)} mm too low, and pushed the wooden block into the table.";
         return (c.FinishedTest || c.FinishedRun) && !c.Run.Whole ? LessonTasks.PartOnly : null;
     }
 
     /// <summary>In whole millimetres.</summary>
-    private static int TooLow(LessonContext c) => (int)Math.Round(c.Block.TooLow * 1000);
+    private static int TooLow(LessonContext c) => Millimetres(c.Block.TooLow);
+
+    /// <summary>Rounded up, so that a value just over a limit does not read as the limit itself.</summary>
+    private static int Millimetres(double metres) => (int)Math.Ceiling(metres * 1000 - 0.05);
 
     public static bool GraspFailed(LessonContext c)
     {

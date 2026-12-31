@@ -57,8 +57,10 @@ public sealed class BlockModel
     private const double MinDepth = 0.005; // of the fingertips below the block's top, to grasp it
     private const double Loose = 0.003; // wider than the block than this, and it is let go
     private const double PushedAway = 0.02; // from its start, before it counts as pushed
-    private const double Drop = 0.02, TakenAway = 0.01; // more than this is not put down well
+    private const double Drop = 0.005, TakenAway = 0.01; // more than this is not put down well
     private const double Slip = 0.003; // too low by more than this is not either; the arm itself is within about 1 mm
+    public const double Exact = 0.003, Middle = 0.01; // to stack it: the height it is let go at, and how far from the middle
+    private const double UprightEnough = 0.966; // to let it go: 15 degrees, as a cosine
     private const double SubStep = 0.004, Skin = 0.0002, Gravity = 9.81, TurnSpeed = 3;
 
     private readonly double _startX, _startY, _startYaw;
@@ -69,7 +71,9 @@ public sealed class BlockModel
     private bool _closing, _opening, _touched;
     private bool _putBack = true; // the gripper may stand there when the block appears
     private double? _dropped; // how high it hung when it was let go
-    private double _letGoX, _letGoY, _slipped;
+    private double _letGoX, _letGoY;
+    private double _slipped, _fell; // the worst since it was put back: picking it up again does not undo it
+    private bool _tilted; // the gripper let it go at an angle
     private GripperPose _last;
     private bool _known; // a first gripper pose came in
 
@@ -93,10 +97,16 @@ public sealed class BlockModel
     public bool Pushed => _touched && !_putBack && !Held && Distance(_x - _startX, _y - _startY) > PushedAway;
 
     /// <summary>It was let go too high, and fell.</summary>
-    public bool Fell => _dropped > Drop;
+    public bool Fell => _fell > Drop;
+
+    /// <summary>How far it fell when it was let go [m].</summary>
+    public double TooHigh => _fell;
+
+    /// <summary>It was let go while the gripper did not point down.</summary>
+    public bool LetGoTilted => _tilted;
 
     /// <summary>It was put down, but the gripper took it along when it left.</summary>
-    public bool TakenAlong => _dropped <= Drop && !Held && Distance(_x - _letGoX, _y - _letGoY) > TakenAway;
+    public bool TakenAlong => _dropped <= Drop && !Fell && !Held && Distance(_x - _letGoX, _y - _letGoY) > TakenAway;
 
     /// <summary>The gripper went on down while the block already stood on something, so it slipped between the fingers.</summary>
     public bool PressedDown => _slipped > Slip;
@@ -105,10 +115,14 @@ public sealed class BlockModel
     public double TooLow => _slipped;
 
     /// <summary>It was held, put down gently, and stayed there.</summary>
-    public bool PutDownWell => _dropped <= Drop && !Held && !TakenAlong && !PressedDown;
+    public bool PutDownWell => _dropped != null && !Fell && !Held && !TakenAlong && !PressedDown && !_tilted;
 
-    /// <summary>It stands on the other block, and was put down well.</summary>
-    public bool OnTop => _below != null && PutDownWell && Math.Abs(_z - _below._z - Size) < 0.002;
+    /// <summary>How far from the middle of the other block it was let go, seen from above [m]; 0 while it was not.</summary>
+    public double Beside => _below == null || _dropped == null ? 0 : Distance(_letGoX - _below._x, _letGoY - _below._y);
+
+    /// <summary>It stands on the middle of the other block, and was put down there at the right height.</summary>
+    public bool OnTop => _below != null && PutDownWell && _fell <= Exact && Beside <= Middle &&
+                         Math.Abs(_z - _below._z - Size) < 0.002;
 
     public double FromStart => Distance(_x - _startX, _y - _startY);
 
@@ -121,7 +135,8 @@ public sealed class BlockModel
         _held = null;
         _closing = _opening = false;
         _dropped = null;
-        _slipped = 0;
+        _slipped = _fell = 0;
+        _tilted = false;
         _putBack = true;
     }
 
@@ -164,7 +179,6 @@ public sealed class BlockModel
         _opening = false;
         _falling = 0;
         _dropped = null;
-        _slipped = 0;
         _held = new double[3];
         for (var i = 0; i < 3; i++)
         {
@@ -190,6 +204,8 @@ public sealed class BlockModel
             if (!_opening || gripper.Width <= Size + Loose) return;
             _held = null;
             _dropped = _z - Support();
+            _fell = Math.Max(_fell, _dropped.Value);
+            _tilted |= -_last.Z[2] < UprightEnough;
             (_letGoX, _letGoY) = (_x, _y);
         }
 

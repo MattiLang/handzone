@@ -71,6 +71,9 @@ public sealed class WoodenBlock : MonoBehaviour
     public bool TakenAlong => _model.TakenAlong;
     public bool PressedDown => _model.PressedDown;
     public double TooLow => _model.TooLow;
+    public double TooHigh => _model.TooHigh;
+    public double Beside => _model.Beside;
+    public bool LetGoTilted => _model.LetGoTilted;
     public bool PutDownWell => _model.PutDownWell;
     public bool OnTop => _model.OnTop;
     public double FromStart => _model.FromStart;
@@ -152,7 +155,7 @@ public sealed class WoodenBlock : MonoBehaviour
         if (Pushed && !pushed) PendantLog.Log("wooden block: pushed away by the gripper");
         if (heldBefore && !Held) PendantLog.Log($"wooden block: let go{(Fell ? " too high" : "")} at " +
                                                 $"[{Position[0]:0.000}, {Position[1]:0.000}, {Position[2]:0.000}], " +
-                                                $"{TooLow * 1000:0.0} mm too low");
+                                                $"{TooLow * 1000:0.0} mm too low, {TooHigh * 1000:0.0} mm too high");
         if (TakenAlong && !taken) PendantLog.Log("wooden block: taken along after it was put down");
         if (PressedDown && !pressed) PendantLog.Log("wooden block: pressed onto what is under it");
     }

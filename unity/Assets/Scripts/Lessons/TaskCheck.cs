@@ -113,7 +113,7 @@ public sealed class TaskCheck
 
     // ---------------------------------------------------------------- pick and place
 
-    private const double PickedFrom = 0.02, AboveIt = 0.03, LowEnough = 0.035, MinAbove = 0.06, MaxAbove = 0.25; // [m]
+    private const double PickedFrom = 0.02, AboveIt = 0.03, LowEnough = 0.035, SameHeight = 0.004, MinAbove = 0.06, MaxAbove = 0.25; // [m]
 
     public bool Has(PendantStepKind kind) => _blocks.Any(b => b.kind == kind);
 
@@ -147,8 +147,9 @@ public sealed class TaskCheck
         return before != null && Aside(before, x, y) <= AboveIt && before[2] >= MinAbove && before[2] <= MaxAbove;
     }
 
-    /// <summary>After Grasp, the gripper lets go at this place, close to the table.</summary>
-    public bool LetsGoAt(double x, double y, double tolerance) => Low(LetGoPose, x, y, tolerance);
+    /// <summary>After Grasp, the gripper lets go at this place, as low as where it grasped.</summary>
+    public bool LetsGoAt(double x, double y, double tolerance) => Low(LetGoPose, x, y, tolerance) &&
+        GraspPose?.tcpPosition is { } grasp && LetGoPose.tcpPosition[2] <= grasp[2] + SameHeight;
 
     /// <summary>After it let go, the gripper first goes up, or stays where it is.</summary>
     public bool LeavesUpwards
@@ -177,7 +178,8 @@ public sealed class TaskCheck
 
     /// <summary>How to jog from here down to a place on the table; null when it is right.</summary>
     public static string WayDown(IReadOnlyList<double> tcp, double x, double y) =>
-        WayAside(tcp, x, y) ?? (tcp[2] > LowEnough - 0.005 ? Way('Z', 0.02 - tcp[2]) + " cm" : null);
+        WayAside(tcp, x, y) ?? (tcp[2] <= 0.02 + SameHeight ? null
+            : tcp[2] < 0.03 ? $"Z -{(tcp[2] - 0.02) * 1000:0} mm" : Way('Z', 0.02 - tcp[2]) + " cm");
 
     private static string WayAside(IReadOnlyList<double> tcp, double x, double y)
     {
